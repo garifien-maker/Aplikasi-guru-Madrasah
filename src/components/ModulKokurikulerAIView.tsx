@@ -26,6 +26,7 @@ import {
   buildOfficialSignatureHtml,
   escapeHtml
 } from "../lib/docProfileSync";
+import { parseApiJsonResponse } from "../lib/apiClient";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface ModulKokurikulerAIViewProps {
@@ -302,7 +303,7 @@ export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({ 
         body: JSON.stringify({ formData })
       });
 
-      const data = await res.json();
+      const data = await parseApiJsonResponse(res);
       if (data.status === "success" && data.markdown) {
         setModulMarkdown(data.markdown);
         notifySimpanSuccess("Modul Kokurikuler AI Berhasil Disusun!");

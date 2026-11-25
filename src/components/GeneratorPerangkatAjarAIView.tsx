@@ -18,6 +18,7 @@ import {
 import { Pengaturan } from "../types";
 import { notifySimpanSuccess, notifySimpanError, notifyUnduhSuccess } from "../lib/swal";
 import { extractSyncedProfile, composeDocumentWithOfficialKop } from "../lib/docProfileSync";
+import { parseApiJsonResponse } from "../lib/apiClient";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface GeneratorPerangkatAjarAIViewProps {
@@ -182,7 +183,7 @@ Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertu
         })
       });
 
-      const data = await res.json();
+      const data = await parseApiJsonResponse(res);
       if (data.status === "success" && data.html) {
         const cleanedHtml = sanitizeHtmlForOutput(data.html);
         setGeneratedDocs((prev) => ({
@@ -204,6 +205,8 @@ Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertu
   const handleGenerateAllDocs = async () => {
     setIsGenerating(true);
     const types = ["analisis_cp", "tp", "atp", "prota", "prosem", "kktp"];
+    let successCount = 0;
+    let lastErrMsg = "";
 
     for (let i = 0; i < types.length; i++) {
       const t = types[i];
@@ -220,21 +223,29 @@ Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertu
           })
         });
 
-        const data = await res.json();
+        const data = await parseApiJsonResponse(res);
         if (data.status === "success" && data.html) {
           const cleanedHtml = sanitizeHtmlForOutput(data.html);
           setGeneratedDocs((prev) => ({
             ...prev,
             [t]: cleanedHtml
           }));
+          successCount++;
+        } else {
+          lastErrMsg = data.message || "Gagal menghasilkan dokumen";
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error(`Gagal pada ${t}:`, err);
+        lastErrMsg = err?.message || "Terjadi kesalahan server.";
       }
     }
 
     setIsGenerating(false);
-    notifySimpanSuccess("Seluruh 6 Dokumen Administrasi Perangkat Ajar AI Berhasil Dibuat!");
+    if (successCount > 0) {
+      notifySimpanSuccess(`${successCount}/6 Dokumen Administrasi Perangkat Ajar AI Berhasil Dibuat!`);
+    } else {
+      notifySimpanError(lastErrMsg || "Gagal membuat dokumen perangkat ajar AI.");
+    }
   };
 
   // Print A4 Function

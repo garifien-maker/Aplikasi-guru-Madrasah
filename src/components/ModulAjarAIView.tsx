@@ -3,6 +3,7 @@ import { Wand2, Printer, Download, Sparkles, FileText, Loader2, AlertTriangle, B
 import { ModulFormState, Pengaturan } from "../types";
 import { notifySimpanSuccess, notifySimpanError, notifyCetakSuccess, notifyUnduhSuccess, notifyUnduhError } from "../lib/swal";
 import { extractSyncedProfile, composeDocumentWithOfficialKop } from "../lib/docProfileSync";
+import { parseApiJsonResponse } from "../lib/apiClient";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface ModulAjarAIViewProps {
@@ -138,7 +139,7 @@ export const ModulAjarAIView: React.FC<ModulAjarAIViewProps> = ({ config }) => {
         body: JSON.stringify(form)
       });
 
-      const data = await res.json();
+      const data = await parseApiJsonResponse(res);
       if (data.status === "success" && data.html) {
         const cleaned = cleanHtmlContent(data.html);
         setGeneratedHtml(cleaned);

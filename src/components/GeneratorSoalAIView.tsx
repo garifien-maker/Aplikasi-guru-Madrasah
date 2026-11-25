@@ -31,6 +31,7 @@ import {
   composeDocumentWithOfficialKop,
   escapeHtml
 } from "../lib/docProfileSync";
+import { parseApiJsonResponse } from "../lib/apiClient";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface GeneratorSoalAIViewProps {
@@ -311,7 +312,7 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
         body: JSON.stringify({ formData: kartuFormData })
       });
 
-      const data = await res.json();
+      const data = await parseApiJsonResponse(res);
       if (data.status === "success" && data.markdown) {
         setKartuSoalMarkdown(data.markdown);
         // Automatically sync to Tahap 2 sumberMateri & identitas
@@ -539,7 +540,7 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
         })
       });
 
-      const data = await res.json();
+      const data = await parseApiJsonResponse(res);
       if (data.status === "success" && data.html) {
         const cleanedHtml = sanitizeHtmlForOutput(data.html);
         setGeneratedDocs((prev) => ({
@@ -575,7 +576,7 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ docType: "naskah", formData: naskahFormData })
       });
-      const data1 = await res1.json();
+      const data1 = await parseApiJsonResponse(res1);
       const naskahHtml = data1.status === "success" ? sanitizeHtmlForOutput(data1.html) : "";
 
       // 2. Lembar Jawaban Siswa
@@ -585,7 +586,7 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ docType: "ljs", formData: naskahFormData })
       });
-      const data2 = await res2.json();
+      const data2 = await parseApiJsonResponse(res2);
       const ljsHtml = data2.status === "success" ? sanitizeHtmlForOutput(data2.html) : "";
 
       // 3. Kunci Jawaban & Pedoman Penskoran
@@ -595,7 +596,7 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ docType: "kunci", formData: naskahFormData })
       });
-      const data3 = await res3.json();
+      const data3 = await parseApiJsonResponse(res3);
       const kunciHtml = data3.status === "success" ? sanitizeHtmlForOutput(data3.html) : "";
 
       setGeneratedDocs({

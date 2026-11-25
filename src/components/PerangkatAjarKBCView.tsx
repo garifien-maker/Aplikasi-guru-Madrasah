@@ -22,6 +22,7 @@ import {
 import { Pengaturan } from "../types";
 import { notifySimpanSuccess, notifySimpanError, notifyUnduhSuccess } from "../lib/swal";
 import { extractSyncedProfile, composeDocumentWithOfficialKop } from "../lib/docProfileSync";
+import { parseApiJsonResponse } from "../lib/apiClient";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface PerangkatAjarKBCViewProps {
@@ -287,7 +288,7 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
         })
       });
 
-      const data = await res.json();
+      const data = await parseApiJsonResponse(res);
       if (data.status === "success" && data.html) {
         const cleanedHtml = sanitizeHtmlForOutput(data.html, targetType);
         setGeneratedDocs((prev) => ({
@@ -314,6 +315,8 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
       { id: "lkpd", title: "LKPD KBC" },
       { id: "rubrik", title: "Rubrik Penilaian Formatif & Sumatif KBC" }
     ];
+    let successCount = 0;
+    let lastErrMsg = "";
 
     for (let i = 0; i < modulTypes.length; i++) {
       const t = modulTypes[i];
@@ -329,27 +332,37 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
           })
         });
 
-        const data = await res.json();
+        const data = await parseApiJsonResponse(res);
         if (data.status === "success" && data.html) {
           const cleanedHtml = sanitizeHtmlForOutput(data.html, t.id);
           setGeneratedDocs((prev) => ({
             ...prev,
             [t.id]: cleanedHtml
           }));
+          successCount++;
+        } else {
+          lastErrMsg = data.message || "Gagal menghasilkan dokumen";
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error(`Gagal pada ${t.id}:`, err);
+        lastErrMsg = err?.message || "Terjadi kesalahan server.";
       }
     }
 
     setIsGenerating(false);
-    setActiveDoc("modul_ajar");
-    notifySimpanSuccess("Paket 3 Dokumen (Modul Ajar, LKPD, & Rubrik KBC) Berhasil Dibuat!");
+    if (successCount > 0) {
+      setActiveDoc("modul_ajar");
+      notifySimpanSuccess(`${successCount}/3 Dokumen (Modul Ajar, LKPD, & Rubrik KBC) Berhasil Dibuat!`);
+    } else {
+      notifySimpanError(lastErrMsg || "Gagal membuat paket 3 dokumen KBC.");
+    }
   };
 
   const handleGenerateAllDocs = async () => {
     setIsGenerating(true);
     const types = docTypeList.map((d) => d.id);
+    let successCount = 0;
+    let lastErrMsg = "";
 
     for (let i = 0; i < types.length; i++) {
       const t = types[i];
@@ -369,21 +382,29 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
           })
         });
 
-        const data = await res.json();
+        const data = await parseApiJsonResponse(res);
         if (data.status === "success" && data.html) {
           const cleanedHtml = sanitizeHtmlForOutput(data.html, t);
           setGeneratedDocs((prev) => ({
             ...prev,
             [t]: cleanedHtml
           }));
+          successCount++;
+        } else {
+          lastErrMsg = data.message || "Gagal menghasilkan dokumen";
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error(`Gagal pada ${t}:`, err);
+        lastErrMsg = err?.message || "Terjadi kesalahan server.";
       }
     }
 
     setIsGenerating(false);
-    notifySimpanSuccess("Seluruh 9 Dokumen Administrasi Perangkat Ajar KBC Berhasil Dibuat!");
+    if (successCount > 0) {
+      notifySimpanSuccess(`${successCount}/${types.length} Dokumen Administrasi Perangkat Ajar KBC Berhasil Dibuat!`);
+    } else {
+      notifySimpanError(lastErrMsg || "Gagal membuat dokumen KBC.");
+    }
   };
 
   // Print A4 Function

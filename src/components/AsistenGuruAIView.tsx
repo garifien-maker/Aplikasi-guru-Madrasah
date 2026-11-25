@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Bot, Send, User, Sparkles, Copy, Check, Loader2 } from "lucide-react";
 import { ChatMessage, Pengaturan } from "../types";
 import { extractSyncedProfile } from "../lib/docProfileSync";
+import { parseApiJsonResponse } from "../lib/apiClient";
 
 interface AsistenGuruAIViewProps {
   config: Pengaturan;
@@ -83,7 +84,7 @@ export const AsistenGuruAIView: React.FC<AsistenGuruAIViewProps> = ({ config }) 
         })
       });
 
-      const data = await res.json();
+      const data = await parseApiJsonResponse(res);
       if (data.status === "success") {
         const assistantMsg: ChatMessage = {
           id: (Date.now() + 1).toString(),
@@ -101,7 +102,7 @@ export const AsistenGuruAIView: React.FC<AsistenGuruAIViewProps> = ({ config }) 
         {
           id: (Date.now() + 1).toString(),
           sender: "assistant",
-          text: "Maaf, terjadi kendala saat menghubungkan ke asisten AI. Silakan coba lagi.",
+          text: err?.message || "Maaf, terjadi kendala saat menghubungkan ke asisten AI. Silakan coba lagi.",
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
         }
       ]);
