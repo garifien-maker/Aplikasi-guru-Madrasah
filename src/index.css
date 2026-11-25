@@ -1,0 +1,173 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Tema Resmi Nuansa Kementerian Agama: Hijau Muda / Toska & Kuning Keemasan */
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Netral Bernuansa Mint-Toska Halus (<5% saturasi untuk Light & Dark Mode) */
+  --color-slate-50: #f3faf7;
+  --color-slate-100: #e7f4ef;
+  --color-slate-200: #cde6de;
+  --color-slate-300: #a5cfc3;
+  --color-slate-400: #7da99d;
+  --color-slate-500: #4c756b;
+  --color-slate-600: #355a51;
+  --color-slate-700: #21433b;
+  --color-slate-800: #112e28;
+  --color-slate-900: #0a201c;
+  --color-slate-950: #051310;
+
+  /* Aksen Utama: Hijau Toska Kementerian Agama */
+  --color-blue-50: #f0fdfa;
+  --color-blue-100: #ccfbf1;
+  --color-blue-200: #99f6e4;
+  --color-blue-300: #5eead4;
+  --color-blue-400: #2dd4bf;
+  --color-blue-500: #14b8a6;
+  --color-blue-600: #0d9488;
+  --color-blue-700: #0f766e;
+  --color-blue-800: #115e59;
+  --color-blue-900: #134e4a;
+  --color-blue-950: #042f2e;
+
+  /* Aksen Pendamping: Hijau Muda / Emerald Segar Kemenag */
+  --color-indigo-50: #ecfdf5;
+  --color-indigo-100: #d1fae5;
+  --color-indigo-200: #a7f3d0;
+  --color-indigo-300: #6ee7b7;
+  --color-indigo-400: #34d399;
+  --color-indigo-500: #10b981;
+  --color-indigo-600: #059669;
+  --color-indigo-700: #047857;
+  --color-indigo-800: #065f46;
+  --color-indigo-900: #064e3b;
+  --color-indigo-950: #022c22;
+
+  /* Balutan Aksen: Kuning Keemasan Kemenag */
+  --color-amber-50: #fefce8;
+  --color-amber-100: #fef3c7;
+  --color-amber-200: #fde68a;
+  --color-amber-300: #fcd34d;
+  --color-amber-400: #f5b82e;
+  --color-amber-500: #d99b06;
+  --color-amber-600: #b47b04;
+  --color-amber-700: #925e08;
+  --color-amber-800: #784b0d;
+  --color-amber-900: #633d10;
+  --color-amber-950: #3a2104;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-slate-50);
+    color: var(--color-slate-800);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.dark body {
+    background-color: var(--color-slate-950);
+    color: var(--color-slate-100);
+  }
+}
+
+@layer utilities {
+  /* Prevent blue tap highlight overlay on mobile devices */
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Native touch behavior and smooth scrolling */
+  html, body {
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Garis balutan kuning keemasan khas Kemenag */
+  .kemenag-gold-trim {
+    background-image: linear-gradient(90deg, #10b981 0%, #f5b82e 50%, #0d9488 100%);
+  }
+
+  /* Custom subtle scrollbar bernuansa toska */
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(13, 148, 136, 0.28);
+    border-radius: 9999px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: rgba(217, 155, 6, 0.55);
+  }
+  .dark .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(45, 212, 191, 0.28);
+  }
+
+  /* Safe Area Inset Padding for modern mobile screens */
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 12px);
+  }
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+
+/* Specific Mobile Layout Fixes (@media max-width: 768px) */
+@media (max-width: 768px) {
+  /* Header App Bar alignment & spacing fixes */
+  header {
+    padding-left: 0.75rem !important;
+    padding-right: 0.75rem !important;
+  }
+
+  /* Stat Cards - Enforce Single Vertical Column Stack */
+  .dashboard-stats-grid,
+  div:has(> div > h3:contains("Total Siswa")) {
+    grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
+  }
+
+  /* Ensure card descriptions display completely without vertical clipping */
+  .line-clamp-2 {
+    display: block !important;
+    -webkit-line-clamp: unset !important;
+    overflow: visible !important;
+  }
+
+  /* Clean Touch Target Ergonomics */
+  button, a {
+    touch-action: manipulation;
+  }
+}
+
+/* Global Print Stylesheet for Report Headers & Logos */
+@media print {
+  body {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  img, .logo-sekolah, .kop-logo {
+    display: inline-block !important;
+    visibility: visible !important;
+    max-height: 80px;
+    width: auto;
+    object-fit: contain;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
