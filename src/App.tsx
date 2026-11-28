@@ -86,7 +86,7 @@ const DEFAULT_CONFIG: Pengaturan = {
   NIP_Guru: "19850312 201001 1 008",
   Pemerintah: "KEMENTERIAN AGAMA REPUBLIK INDONESIA",
   Instansi_Kemenag: "KANTOR KEMENTERIAN AGAMA KABUPATEN",
-  Nama_Sekolah: "MADRASAH NEGERI",
+  Nama_Sekolah: "MADRASAH IBTIDAIYAH NEGERI",
   Alamat_Sekolah: "Jalan Pendidikan No. 1",
   Nama_Kepsek: "Hamdani, S.Pd., M.Si.",
   NIP_Kepsek: "19780514 200212 1 003",
@@ -321,29 +321,41 @@ export default function App() {
         }
       } catch {}
 
-      // Brand-new account with completely empty server database: seed initial sample records in parallel
+      // Brand-new account with completely empty server database: seed initial Madrasah Ibtidaiyah (MI) Fase A, B, C records
       const sampleKelas: Kelas[] = [
-        { id: "k1", namaKelas: "VII A", tingkat: "Kelas VII", waliKelas: defaultName, tahunAjaran: "2026/2027" },
-        { id: "k2", namaKelas: "VII B", tingkat: "Kelas VII", waliKelas: defaultName, tahunAjaran: "2026/2027" }
+        { id: "k1", namaKelas: "I A", tingkat: "Kelas I / Fase A", waliKelas: defaultName, tahunAjaran: "2026/2027", keterangan: "MI Fase A" },
+        { id: "k2", namaKelas: "II A", tingkat: "Kelas II / Fase A", waliKelas: defaultName, tahunAjaran: "2026/2027", keterangan: "MI Fase A" },
+        { id: "k3", namaKelas: "III A", tingkat: "Kelas III / Fase B", waliKelas: defaultName, tahunAjaran: "2026/2027", keterangan: "MI Fase B" },
+        { id: "k4", namaKelas: "IV A", tingkat: "Kelas IV / Fase B", waliKelas: defaultName, tahunAjaran: "2026/2027", keterangan: "MI Fase B" },
+        { id: "k5", namaKelas: "V A", tingkat: "Kelas V / Fase C", waliKelas: defaultName, tahunAjaran: "2026/2027", keterangan: "MI Fase C" },
+        { id: "k6", namaKelas: "VI A", tingkat: "Kelas VI / Fase C", waliKelas: defaultName, tahunAjaran: "2026/2027", keterangan: "MI Fase C" }
       ];
 
       const sampleSiswa: Siswa[] = [
-        { id: "1001", nisn: "0012345678", nama: "Ahmad Fulan", kelas: "VII A" },
-        { id: "1002", nisn: "0012345679", nama: "Siti Aminah", kelas: "VII A" },
-        { id: "1003", nisn: "0012345680", nama: "Budi Pratama", kelas: "VII B" },
-        { id: "1004", nisn: "0012345681", nama: "Rizky Febrian", kelas: "VII B" }
+        { id: "1001", nisn: "0152345678", nama: "Ahmad Fulan", kelas: "IV A" },
+        { id: "1002", nisn: "0152345679", nama: "Siti Aminah", kelas: "IV A" },
+        { id: "1003", nisn: "0142345680", nama: "Muhammad Rayyan", kelas: "V A" },
+        { id: "1004", nisn: "0142345681", nama: "Aisyah Zahra", kelas: "V A" }
       ];
 
       const sampleMapel: Mapel[] = [
-        { id: "m1", namaMapel: "Informatika", semester: "Ganjil", tahunAjaran: "2026/2027" },
-        { id: "m2", namaMapel: "Matematika", semester: "Ganjil", tahunAjaran: "2026/2027" },
-        { id: "m3", namaMapel: "Bahasa Indonesia", semester: "Ganjil", tahunAjaran: "2026/2027" },
-        { id: "m4", namaMapel: "IPA Terpadu", semester: "Ganjil", tahunAjaran: "2026/2027" }
+        { id: "m1", namaMapel: "Al-Qur'an Hadis", jpPerMinggu: 2, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m2", namaMapel: "Akidah Akhlak", jpPerMinggu: 2, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m3", namaMapel: "Fikih", jpPerMinggu: 2, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m4", namaMapel: "Sejarah Kebudayaan Islam (SKI)", jpPerMinggu: 2, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m5", namaMapel: "Bahasa Arab", jpPerMinggu: 2, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m6", namaMapel: "Pendidikan Pancasila", jpPerMinggu: 4, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m7", namaMapel: "Bahasa Indonesia", jpPerMinggu: 6, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m8", namaMapel: "Matematika", jpPerMinggu: 5, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m9", namaMapel: "IPAS", jpPerMinggu: 5, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m10", namaMapel: "PJOK", jpPerMinggu: 3, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m11", namaMapel: "Seni dan Budaya", jpPerMinggu: 3, semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m12", namaMapel: "Bahasa Inggris", jpPerMinggu: 2, semester: "Ganjil", tahunAjaran: "2026/2027" }
       ];
 
       const sampleJadwal: Jadwal[] = [
-        { id: "j1", hari: "Senin", jam: "07:30 - 09:00", kelas: "VII A", mapel: "Informatika" },
-        { id: "j2", hari: "Selasa", jam: "09:15 - 10:45", kelas: "VII B", mapel: "Informatika" }
+        { id: "j1", hari: "Senin", jam: "07:30 - 08:40", kelas: "IV A", mapel: "Akidah Akhlak" },
+        { id: "j2", hari: "Selasa", jam: "08:40 - 09:50", kelas: "V A", mapel: "IPAS" }
       ];
 
       try {
@@ -896,19 +908,57 @@ export default function App() {
 
           {activeTab === "downloadperangkat" && <DownloadPerangkatAjarView />}
 
-          {activeTab === "perangkat_kbc" && <PerangkatAjarKBCView config={config} />}
+          {activeTab === "perangkat_kbc" && (
+            <PerangkatAjarKBCView
+              config={config}
+              kelasList={kelasList}
+              mapelList={mapelList}
+              jadwalList={jadwalList}
+              siswaList={siswaList}
+            />
+          )}
 
-          {activeTab === "perangkat_ai" && <GeneratorPerangkatAjarAIView config={config} />}
+          {activeTab === "perangkat_ai" && (
+            <GeneratorPerangkatAjarAIView
+              config={config}
+              kelasList={kelasList}
+              mapelList={mapelList}
+              jadwalList={jadwalList}
+              siswaList={siswaList}
+            />
+          )}
 
-          {activeTab === "modulai" && <ModulAjarAIView config={config} />}
+          {activeTab === "modulai" && (
+            <ModulAjarAIView
+              config={config}
+              kelasList={kelasList}
+              mapelList={mapelList}
+              siswaList={siswaList}
+              jadwalList={jadwalList}
+            />
+          )}
 
-          {activeTab === "kokurikuler_ai" && <ModulKokurikulerAIView config={config} />}
+          {activeTab === "kokurikuler_ai" && (
+            <ModulKokurikulerAIView
+              config={config}
+              kelasList={kelasList}
+              mapelList={mapelList}
+            />
+          )}
 
           {activeTab === "asistenai" && <AsistenGuruAIView config={config} />}
 
           {activeTab === "lkpdai" && <GeneratorLkpdAIView config={config} />}
 
-          {activeTab === "soalai" && <GeneratorSoalAIView config={config} />}
+          {activeTab === "soalai" && (
+            <GeneratorSoalAIView
+              config={config}
+              kelasList={kelasList}
+              mapelList={mapelList}
+              siswaList={siswaList}
+              jadwalList={jadwalList}
+            />
+          )}
 
           {activeTab === "ailainnya" && <GeneratorAILainnyaView />}
 

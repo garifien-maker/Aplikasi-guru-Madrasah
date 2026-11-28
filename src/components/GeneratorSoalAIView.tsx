@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { 
   Sparkles, 
   Printer, 
@@ -22,7 +22,7 @@ import {
   FileCheck2,
   FileSpreadsheet
 } from "lucide-react";
-import { Pengaturan } from "../types";
+import { Pengaturan, Kelas, Mapel, Siswa, Jadwal } from "../types";
 import { notifySimpanSuccess, notifySimpanError, notifyUnduhSuccess } from "../lib/swal";
 import {
   extractSyncedProfile,
@@ -32,10 +32,15 @@ import {
   escapeHtml
 } from "../lib/docProfileSync";
 import { parseApiJsonResponse } from "../lib/apiClient";
+import { buildKelasFaseOptions, MI_STANDARD_MAPEL_PRESET } from "../lib/kurikulumSync";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface GeneratorSoalAIViewProps {
   config: Pengaturan;
+  kelasList?: Kelas[];
+  mapelList?: Mapel[];
+  siswaList?: Siswa[];
+  jadwalList?: Jadwal[];
 }
 
 // Simple and robust Markdown to HTML renderer for Kartu Soal preview
@@ -136,11 +141,33 @@ function convertTableBufferToHtml(buffer: string[]): string {
   return html;
 }
 
-export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config }) => {
+export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({
+  config,
+  kelasList = [],
+  mapelList = [],
+  siswaList = [],
+  jadwalList = []
+}) => {
   // Main Step Tab: "tahap1" (Kartu Soal) vs "tahap2" (Naskah Ujian Siap Cetak)
   const [mainStep, setMainStep] = useState<"tahap1" | "tahap2">("tahap1");
 
   const initialProfile = extractSyncedProfile(config);
+
+  const kelasFaseOptions = useMemo(
+    () => buildKelasFaseOptions(kelasList, siswaList, jadwalList),
+    [kelasList, siswaList, jadwalList]
+  );
+
+  const mapelOptions = useMemo(() => {
+    const names = new Set<string>();
+    mapelList.forEach((m) => {
+      if (m.namaMapel?.trim()) names.add(m.namaMapel.trim());
+    });
+    if (names.size === 0) {
+      MI_STANDARD_MAPEL_PRESET.forEach((p) => names.add(p.namaMapel));
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "id", { sensitivity: "base" }));
+  }, [mapelList]);
 
   // Tahap 1 State: Generator Kartu Soal
   const [isGeneratingKartu, setIsGeneratingKartu] = useState(false);
@@ -156,15 +183,15 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
     nipPrincipal: initialProfile.nipKepsek,
     cityDate: initialProfile.kotaTanggal,
     subject: "Bahasa Indonesia",
-    level: "Kelas VIII / Fase D",
-    curriculum: "Kurikulum Merdeka",
-    mainTopic: "Teks Laporan Hasil Observasi (LHO) & Artikel Ilmiah Populer",
-    duration: "90 Menit",
+    level: "Fase B / Kelas IV",
+    curriculum: "Kurikulum Merdeka (MI)",
+    mainTopic: "Gagasan Pokok Paragraf, Teks Deskripsi, & Kalimat Efektif",
+    duration: "70 Menit (2 JP)",
     assessmentType: "Sumatif" as "Formatif" | "Sumatif",
     totalQuestions: "10 Butir Soal (5 Pilihan Ganda, 3 Isian Singkat, 2 Uraian)",
     cognitiveSpread: "30% LOTS (C1-C2), 40% MOTS (C3), 30% HOTS (C4-C6)",
     questionTypesSpread: "Pilihan Ganda 50%, Isian Singkat 30%, Uraian 20%",
-    additionalNotes: "Sertakan stimulus teks berbasis isu lingkungan dan sains kontekstual."
+    additionalNotes: "Gunakan bahasa sederhana, ramah anak MI, dan stimulus cerita kehidupan sehari-hari di madrasah."
   });
 
   // Tahap 2 State: Naskah Soal Ujian Siap Cetak
@@ -188,12 +215,12 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
     school: initialProfile.namaSekolah,
     schoolAddress: initialProfile.alamatSekolah,
     subject: "Bahasa Indonesia",
-    level: "Fase D / Kelas VIII",
+    level: "Fase B / Kelas IV",
     examType: "Asesmen Sumatif Akhir Semester (SAS)",
     year: "2026/2027 - Semester Ganjil",
     examDate: "Senin, 1 Desember 2026",
-    duration: "90 Menit",
-    totalQuestions: "30 Butir Soal (20 PG, 5 Isian Singkat, 5 Uraian)",
+    duration: "70 Menit (2 JP)",
+    totalQuestions: "25 Butir Soal (15 PG, 5 Isian Singkat, 5 Uraian)",
     teacher: initialProfile.namaGuru,
     nipTeacher: initialProfile.nipGuru,
     cityDate: initialProfile.kotaTanggal,
@@ -963,28 +990,42 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                   Mata Pelajaran
                 </label>
-                <input
+                <select
                   id="kartu-subject"
-                  type="text"
                   value={kartuFormData.subject}
                   onChange={(e) => setKartuFormData({ ...kartuFormData, subject: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="Contoh: Bahasa Indonesia"
-                />
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                >
+                  {!mapelOptions.some((m) => m.toLowerCase() === kartuFormData.subject.toLowerCase()) && (
+                    <option value={kartuFormData.subject}>{kartuFormData.subject}</option>
+                  )}
+                  {mapelOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Kelas / Fase
+                  Fase / Kelas (MI)
                 </label>
-                <input
+                <select
                   id="kartu-level"
-                  type="text"
                   value={kartuFormData.level}
                   onChange={(e) => setKartuFormData({ ...kartuFormData, level: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="Contoh: Kelas VIII / Fase D"
-                />
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                >
+                  {!kelasFaseOptions.some((k) => k.value === kartuFormData.level) && (
+                    <option value={kartuFormData.level}>{kartuFormData.level}</option>
+                  )}
+                  {kelasFaseOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.value}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -997,7 +1038,7 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
                   onChange={(e) => setKartuFormData({ ...kartuFormData, curriculum: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none"
                 >
-                  <option value="Kurikulum Merdeka">Kurikulum Merdeka</option>
+                  <option value="Kurikulum Merdeka (MI)">Kurikulum Merdeka / KBC (MI)</option>
                   <option value="Kurikulum 2013 (K13)">Kurikulum 2013 (K13)</option>
                 </select>
               </div>
@@ -1042,7 +1083,7 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
                   value={kartuFormData.duration}
                   onChange={(e) => setKartuFormData({ ...kartuFormData, duration: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="Contoh: 90 Menit"
+                  placeholder="Contoh: 70 Menit (2 JP)"
                 />
               </div>
 
@@ -1411,28 +1452,42 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                   Mata Pelajaran
                 </label>
-                <input
+                <select
                   id="input-subject-name"
-                  type="text"
                   value={naskahFormData.subject}
                   onChange={(e) => setNaskahFormData({ ...naskahFormData, subject: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="Contoh: Bahasa Indonesia"
-                />
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                >
+                  {!mapelOptions.some((m) => m.toLowerCase() === naskahFormData.subject.toLowerCase()) && (
+                    <option value={naskahFormData.subject}>{naskahFormData.subject}</option>
+                  )}
+                  {mapelOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Kelas / Fase
+                  Fase / Kelas (MI)
                 </label>
-                <input
+                <select
                   id="input-level-name"
-                  type="text"
                   value={naskahFormData.level}
                   onChange={(e) => setNaskahFormData({ ...naskahFormData, level: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="Contoh: Fase D / Kelas VIII"
-                />
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                >
+                  {!kelasFaseOptions.some((k) => k.value === naskahFormData.level) && (
+                    <option value={naskahFormData.level}>{naskahFormData.level}</option>
+                  )}
+                  {kelasFaseOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.value}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -1487,7 +1542,7 @@ export const GeneratorSoalAIView: React.FC<GeneratorSoalAIViewProps> = ({ config
                   value={naskahFormData.duration}
                   onChange={(e) => setNaskahFormData({ ...naskahFormData, duration: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="Contoh: 90 Menit"
+                  placeholder="Contoh: 70 Menit (2 JP)"
                 />
               </div>
 

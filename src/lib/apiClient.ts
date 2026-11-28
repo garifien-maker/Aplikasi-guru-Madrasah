@@ -4,7 +4,7 @@
  * clear, actionable error messages instead of "Unexpected token ... is not valid JSON".
  */
 export async function parseApiJsonResponse<T = any>(res: Response): Promise<T> {
-  const rawText = await res.text();
+  const rawText = (await res.text()).trim();
   let parsed: any = null;
 
   if (rawText) {
@@ -16,7 +16,7 @@ export async function parseApiJsonResponse<T = any>(res: Response): Promise<T> {
   }
 
   if (parsed !== null) {
-    if (!res.ok && parsed?.message) {
+    if ((!res.ok || parsed?.status === "error") && parsed?.message) {
       throw new Error(parsed.message);
     }
     return parsed as T;
@@ -24,7 +24,7 @@ export async function parseApiJsonResponse<T = any>(res: Response): Promise<T> {
 
   if (res.status === 504) {
     throw new Error(
-      "Server AI membutuhkan waktu terlalu lama (Timeout 504). Silakan coba ulangi atau buat dokumen satu per satu."
+      "Server AI membutuhkan waktu terlalu lama (Timeout 504). Silakan coba ulangi kembali atau periksa koneksi & kuota Gemini API."
     );
   }
 

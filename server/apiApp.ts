@@ -1,7 +1,7 @@
 import express from "express";
 import fs from "fs";
 import path from "path";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -55,11 +55,69 @@ export function createApiApp() {
     });
   };
 
-  // Helper for resilient Gemini API calls with model fallback and exponential retry
-  const generateContentWithRetry = async (ai: GoogleGenAI, contents: any) => {
+  const buildLowLatencyConfig = (modelName: string): Record<string, any> | undefined => {
+    const m = modelName.toLowerCase();
+    // Gemini 4 series: ThinkingLevel.LOW minimizes latency (never use thinkingBudget on Gemini 4)
+    if (m.startsWith("gemini-4-")) {
+      return { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+    }
+    // Gemini 3 series: flash-lite uses MINIMAL, others use LOW
+    if (m.startsWith("gemini-3")) {
+      return {
+        thinkingConfig: {
+          thinkingLevel: m.includes("flash-lite") ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW
+        }
+      };
+    }
+    // Gemini 2.5 fallback on external public API keys: disable slow default thinking
+    if (m.startsWith("gemini-2.5-")) {
+      return { thinkingConfig: { thinkingBudget: 0 } };
+    }
+    return undefined;
+  };
+
+  const formatGeminiApiError = (err: any, fallbackMessage: string): string => {
+    const status = err?.status || err?.code || err?.error?.code;
+    const msg = String(err?.message || err || "");
+
+    if (
+      status === 403 ||
+      msg.includes("PERMISSION_DENIED") ||
+      msg.includes("API_KEY_INVALID") ||
+      msg.includes("API key not valid")
+    ) {
+      return "GEMINI_API_KEY tidak valid atau belum memiliki izin (403). Periksa variabel GEMINI_API_KEY di Environment Variables Vercel / Settings > Secrets lalu Redeploy.";
+    }
+    if (
+      status === 429 ||
+      msg.includes("RESOURCE_EXHAUSTED") ||
+      msg.includes("Quota exceeded") ||
+      msg.includes("rate-limits")
+    ) {
+      return "Kuota atau batas permintaan Gemini API sedang penuh (429). Silakan tunggu beberapa detik lalu coba kembali.";
+    }
+    if (status === 404 || msg.includes("NOT_FOUND") || msg.includes("is not supported")) {
+      return "Model AI yang dipilih tidak tersedia pada API key Anda (404). Kosongkan variabel GEMINI_MODEL di Vercel agar sistem otomatis memilih model aktif.";
+    }
+    if (msg.includes("AI_STREAM_")) {
+      return "Server AI membutuhkan waktu terlalu lama untuk merespons. Silakan coba ulangi kembali.";
+    }
+    return msg || fallbackMessage;
+  };
+
+  // Cache the first working model per warm serverless instance to skip redundant 404 probes
+  let cachedWorkingModel: string | null = null;
+
+  // Helper for resilient, low-latency streaming Gemini API calls with model fallback and fast failover
+  const generateContentWithRetry = async (
+    ai: GoogleGenAI,
+    contents: any,
+    options?: { onChunk?: () => void }
+  ): Promise<{ text: string; model: string }> => {
     const preferredModel = process.env.GEMINI_MODEL?.trim();
     const modelCandidates = Array.from(
       new Set([
+        ...(cachedWorkingModel ? [cachedWorkingModel] : []),
         ...(preferredModel ? [preferredModel] : []),
         "gemini-4-hydrogen",
         "gemini-3.1-flash-lite",
@@ -68,18 +126,91 @@ export function createApiApp() {
     );
     let lastError: any = null;
 
+    const runStreamWithTimeout = async (
+      modelName: string,
+      config?: Record<string, any>
+    ): Promise<string> => {
+      const FIRST_CHUNK_TIMEOUT_MS = 22000;
+      const TOTAL_TIMEOUT_MS = 52000;
+
+      const streamParams: Record<string, any> = {
+        model: modelName,
+        contents
+      };
+      if (config) {
+        streamParams.config = config;
+      }
+
+      const stream = await Promise.race([
+        ai.models.generateContentStream(streamParams as any),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("AI_STREAM_INIT_TIMEOUT")), FIRST_CHUNK_TIMEOUT_MS)
+        )
+      ]);
+
+      let fullText = "";
+      let gotFirstChunk = false;
+      const startedAt = Date.now();
+      const iterator = stream[Symbol.asyncIterator]();
+
+      while (true) {
+        const elapsed = Date.now() - startedAt;
+        const remainingTotal = TOTAL_TIMEOUT_MS - elapsed;
+        if (remainingTotal <= 0) {
+          throw new Error("AI_STREAM_TOTAL_TIMEOUT");
+        }
+        const waitLimit = gotFirstChunk
+          ? Math.min(20000, remainingTotal)
+          : Math.min(FIRST_CHUNK_TIMEOUT_MS, remainingTotal);
+
+        const nextItem = await Promise.race([
+          iterator.next(),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("AI_STREAM_CHUNK_TIMEOUT")), waitLimit)
+          )
+        ]);
+
+        if (nextItem.done) break;
+        gotFirstChunk = true;
+        const chunkText = nextItem.value?.text || "";
+        if (chunkText) {
+          fullText += chunkText;
+          options?.onChunk?.();
+        }
+      }
+
+      if (!fullText.trim()) {
+        throw new Error("Respons AI kosong. Mencoba ulang...");
+      }
+      return fullText;
+    };
+
     for (const modelCandidate of modelCandidates) {
+      let useConfig = buildLowLatencyConfig(modelCandidate);
+
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const response = await ai.models.generateContent({
-            model: modelCandidate,
-            contents
-          });
-          return response;
+          const text = await runStreamWithTimeout(modelCandidate, useConfig);
+          cachedWorkingModel = modelCandidate;
+          return { text, model: modelCandidate };
         } catch (err: any) {
           lastError = err;
           const status = err?.status || err?.code || err?.error?.code;
           const errMsg = String(err?.message || err || "");
+
+          if (cachedWorkingModel === modelCandidate) {
+            cachedWorkingModel = null;
+          }
+
+          // If a model rejects thinkingConfig with 400, retry once without thinkingConfig
+          const isThinkingConfigError =
+            (status === 400 || errMsg.includes("400") || errMsg.includes("INVALID_ARGUMENT")) &&
+            useConfig !== undefined &&
+            /thinking|budget|level/i.test(errMsg);
+          if (isThinkingConfigError) {
+            useConfig = undefined;
+            continue;
+          }
 
           const isModelUnavailable =
             status === 404 ||
@@ -93,6 +224,11 @@ export function createApiApp() {
             break;
           }
 
+          // Immediately move to the next faster fallback model if this model stalled
+          if (errMsg.includes("AI_STREAM_")) {
+            break;
+          }
+
           const isTransient =
             status === 503 ||
             status === 429 ||
@@ -100,23 +236,14 @@ export function createApiApp() {
             errMsg.includes("503") ||
             errMsg.includes("UNAVAILABLE") ||
             errMsg.includes("high demand") ||
-            errMsg.includes("resource exhausted");
-
-          const isQuota =
-            status === 429 ||
+            errMsg.includes("resource exhausted") ||
             errMsg.includes("Quota exceeded") ||
             errMsg.includes("RESOURCE_EXHAUSTED") ||
             errMsg.includes("rate-limits");
 
           if (isTransient) {
-            if (isQuota) {
-              if (attempt === 0) {
-                await new Promise((resolve) => setTimeout(resolve, 1500));
-              } else {
-                break;
-              }
-            } else if (attempt === 0) {
-              await new Promise((resolve) => setTimeout(resolve, 1000));
+            if (attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 800));
             } else {
               break;
             }
@@ -127,6 +254,60 @@ export function createApiApp() {
       }
     }
     throw lastError || new Error("Layanan AI sedang sibuk. Silakan coba beberapa saat lagi.");
+  };
+
+  // Stream leading JSON whitespace immediately (valid RFC 8259 JSON) so Vercel/gateways receive
+  // the first byte in <100ms and never trigger idle 504 timeouts during long AI generation.
+  const sendStreamingJson = async (
+    res: express.Response,
+    producer: (ping: () => void) => Promise<Record<string, any>>,
+    fallbackErrorMessage: string
+  ) => {
+    res.status(200);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("X-Accel-Buffering", "no");
+    if (typeof (res as any).flushHeaders === "function") {
+      (res as any).flushHeaders();
+    }
+
+    let ended = false;
+    let lastWriteAt = 0;
+    const writeKeepAlive = () => {
+      if (ended || res.writableEnded) return;
+      const now = Date.now();
+      if (now - lastWriteAt < 1200) return;
+      lastWriteAt = now;
+      try {
+        res.write(" ");
+      } catch {}
+    };
+
+    try {
+      res.write(" ");
+      lastWriteAt = Date.now();
+    } catch {}
+
+    const keepAliveInterval = setInterval(() => {
+      writeKeepAlive();
+    }, 2000);
+
+    try {
+      const payload = await producer(writeKeepAlive);
+      ended = true;
+      clearInterval(keepAliveInterval);
+      if (!res.writableEnded) {
+        res.end(JSON.stringify(payload));
+      }
+    } catch (error: any) {
+      ended = true;
+      clearInterval(keepAliveInterval);
+      console.error("AI endpoint error:", error);
+      const friendlyMessage = formatGeminiApiError(error, fallbackErrorMessage);
+      if (!res.writableEnded) {
+        res.end(JSON.stringify({ status: "error", message: friendlyMessage }));
+      }
+    }
   };
 
   // Health check API
@@ -273,11 +454,11 @@ ATURAN UTAMA:
 - NIP Kepala: ${nipKepsek}
 - Tempat & Tanggal TTD: ${kotaTanggal}
 - Tahun Ajaran: ${formData.tahunAjaran || '2026/2027'}
-- Jenjang: ${formData.jenjang || 'SMP'}
-- Fase: ${formData.fase || 'Fase D (Kelas 7-9)'}
-- Kelas: ${formData.kelas || 'VII'}
-- Alokasi Waktu: ${formData.waktu || '2 x 45 JP'}
-- Mata Pelajaran: ${formData.mataPelajaran || 'Umum'}
+- Jenjang: ${formData.jenjang || 'MI'}
+- Fase: ${formData.fase || 'Fase B (Kelas 3-4)'}
+- Kelas: ${formData.kelas || 'IV'}
+- Alokasi Waktu: ${formData.waktu || '2 x 35 Menit (2 JP)'}
+- Mata Pelajaran: ${formData.mataPelajaran || 'IPAS'}
 - Bab/Topik Utama: ${formData.topik || 'Topik Utama'} ${formData.subTopik ? `- ${formData.subTopik}` : ''}
 - Jumlah Pertemuan: ${formData.jumlahPertemuan || '1'} Pertemuan (Maksimal 5 Pertemuan)
 - Model Pembelajaran: ${formData.model || 'Problem Based Learning (PBL)'}
@@ -399,25 +580,33 @@ FORMAT WAJIB LAYOUT HTML:
   </tr>
 </table>`;
 
-      const response = await generateContentWithRetry(ai, [
-        { role: "user", parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }
-      ]);
+      await sendStreamingJson(
+        res,
+        async (ping) => {
+          const response = await generateContentWithRetry(
+            ai,
+            [{ role: "user", parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
+            { onChunk: ping }
+          );
 
-      let text = response.text || "";
-      // Clean up markdown block format and symbols if model generated them
-      text = text
-        .replace(/```[a-zA-Z]*\n?/g, "")
-        .replace(/```/g, "")
-        .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-        .replace(/\*(.*?)\*/g, "<em>$1</em>")
-        .replace(/^#+\s*(.*?)$/gm, "<h3>$1</h3>")
-        .replace(/`/g, "")
-        .trim();
+          let text = response.text || "";
+          // Clean up markdown block format and symbols if model generated them
+          text = text
+            .replace(/```[a-zA-Z]*\n?/g, "")
+            .replace(/```/g, "")
+            .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+            .replace(/\*(.*?)\*/g, "<em>$1</em>")
+            .replace(/^#+\s*(.*?)$/gm, "<h3>$1</h3>")
+            .replace(/`/g, "")
+            .trim();
 
-      res.json({ status: "success", html: text });
+          return { status: "success", html: text };
+        },
+        "Gagal membuat modul AI"
+      );
     } catch (error: any) {
       console.error("Error generating modul:", error);
-      res.status(500).json({ status: "error", message: error.message || "Gagal membuat modul AI" });
+      res.status(500).json({ status: "error", message: formatGeminiApiError(error, "Gagal membuat modul AI") });
     }
   });
 
@@ -438,21 +627,29 @@ Tugas Anda membantu guru dalam:
 Berikan jawaban yang ramah, sopan, terstruktur, berbasis Kurikulum Merdeka / Nasional, mudah dipahami, dan langsung dapat dipraktikkan guru.
 Informasi Sekolah/Guru Pendukung: ${JSON.stringify(context || {})}`;
 
-      const response = await generateContentWithRetry(ai, [
-        { role: "user", parts: [{ text: `${systemPrompt}\n\nPertanyaan/Permintaan Guru:\n${message}` }] }
-      ]);
+      await sendStreamingJson(
+        res,
+        async (ping) => {
+          const response = await generateContentWithRetry(
+            ai,
+            [{ role: "user", parts: [{ text: `${systemPrompt}\n\nPertanyaan/Permintaan Guru:\n${message}` }] }],
+            { onChunk: ping }
+          );
 
-      const rawText = response.text || "Maaf, saya tidak dapat merespons saat ini.";
-      const cleanReply = rawText
-        .replace(/```[a-zA-Z]*\n?/g, "")
-        .replace(/```/g, "")
-        .replace(/^`+|`+$/g, "")
-        .trim();
+          const rawText = response.text || "Maaf, saya tidak dapat merespons saat ini.";
+          const cleanReply = rawText
+            .replace(/```[a-zA-Z]*\n?/g, "")
+            .replace(/```/g, "")
+            .replace(/^`+|`+$/g, "")
+            .trim();
 
-      res.json({ status: "success", reply: cleanReply });
+          return { status: "success", reply: cleanReply };
+        },
+        "Gagal memproses pertanyaan asisten AI"
+      );
     } catch (error: any) {
       console.error("Error in chat assistant:", error);
-      res.status(500).json({ status: "error", message: error.message || "Gagal memproses pertanyaan asisten AI" });
+      res.status(500).json({ status: "error", message: formatGeminiApiError(error, "Gagal memproses pertanyaan asisten AI") });
     }
   });
 
@@ -725,22 +922,22 @@ Format Objek JSON Per Slide:
 
       const pemerintah = formData?.pemerintah || "KEMENTERIAN AGAMA REPUBLIK INDONESIA";
       const instansiKemenag = formData?.instansiKemenag || "KANTOR KEMENTERIAN AGAMA KABUPATEN";
-      const schoolName = formData?.school || "MADRASAH NEGERI";
+      const schoolName = formData?.school || "MADRASAH IBTIDAIYAH NEGERI";
       const schoolAddress = formData?.schoolAddress || "Jalan Pendidikan No. 1";
       const subject = formData?.subject || "Bahasa Indonesia";
       const singkatanMapel = formData?.singkatanMapel || "BI";
-      const level = formData?.level || "Fase E / Kelas X";
+      const level = formData?.level || "Fase B / Kelas IV";
       const year = formData?.year || "2026/2027";
-      const totalJp = formData?.totalJp || "108 JP / Tahun";
-      const jpPerMinggu = formData?.jpPerMinggu || "3 JP/Minggu";
+      const totalJp = formData?.totalJp || "216 JP / Tahun";
+      const jpPerMinggu = formData?.jpPerMinggu || "6 JP/Minggu";
       const teacher = formData?.teacher || "Agus Arifien";
       const nipTeacher = formData?.nipTeacher || "-";
       const cityDate = formData?.cityDate || "Ciamis, 14 Juli 2026";
-      const principal = formData?.principal || "Kepala Madrasah / Sekolah";
+      const principal = formData?.principal || "Kepala Madrasah";
       const nipPrincipal = formData?.nipPrincipal || "-";
 
-      const cpRasional = formData?.cpRasional || "Pada akhir Fase E, peserta didik memiliki kemampuan berbahasa untuk berkomunikasi dan bernalar sesuai dengan tujuan, konteks sosial, akademis, dan dunia kerja.";
-      const cpElemen = formData?.cpElemen || `Elemen 1 — Menyimak: Peserta didik mampu mengevaluasi dan mengkreasi informasi berupa gagasan dari berbagai tipe teks lisan.\nElemen 2 — Membaca dan Memirsa: Peserta didik mampu mengevaluasi informasi berupa gagasan dari teks deskripsi, laporan, narasi, eksplanasi, eksposisi.\nElemen 3 — Berbicara dan Mempresentasikan: Peserta didik mampu mengolah dan menyajikan gagasan untuk tujuan pengajuan usul dan solusi.\nElemen 4 — Menulis: Peserta didik mampu menulis gagasan tertulis secara logis, kritis, dan kreatif.`;
+      const cpRasional = formData?.cpRasional || "Pada akhir Fase B Madrasah Ibtidaiyah (MI), peserta didik memiliki kemampuan berbahasa untuk berkomunikasi dan bernalar sesuai dengan tujuan, kepada teman sebaya dan orang dewasa tentang hal-hal menarik di lingkungan madrasah dan rumah.";
+      const cpElemen = formData?.cpElemen || `Elemen 1 — Menyimak: Peserta didik mampu memahami ide pokok (gagasan) suatu pesan lisan dan teks aural di lingkungan sekitar.\nElemen 2 — Membaca dan Memirsa: Peserta didik mampu memahami pesan dan informasi dari teks narasi, deskripsi, dan puisi anak.\nElemen 3 — Berbicara dan Mempresentasikan: Peserta didik mampu berbicara dengan pilihan kata yang santun serta menceritakan kembali informasi dari teks.\nElemen 4 — Menulis: Peserta didik mampu menulis teks narasi, deskripsi, dan prosedur sederhana dengan huruf kapital dan tanda baca yang tepat.`;
 
       const generalRules = `
 KETENTUAN UTAMA GENERASI HTML ADMINISTRASI:
@@ -754,7 +951,8 @@ KETENTUAN UTAMA GENERASI HTML ADMINISTRASI:
    - Tempat & Tanggal TTD: ${cityDate}
 3. TANDA TANGAN SEJAJAR DALAM TABEL TAK TERLIHAT: Bagian tanda tangan penutup Kepala Madrasah/Sekolah (kiri) dan Guru Mata Pelajaran (kanan) HARUS disusun sejajar dalam 1 baris menggunakan TABEL HTML 2 KOLOM TANPA BORDER (\`<table class="ttd-table" style="width:100%; border:none; margin-top:30px;"><tr><td style="border:none; text-align:center; width:50%;">... TTD Kepsek ...</td><td style="border:none; text-align:center; width:50%;">... TTD Guru ...</td></tr></table>\`).
 4. DILARANG MENAMPILKAN TEKS/TOMBOL "Cetak Dokumen" atau "🖨️ Cetak" DI DALAM ISI DOKUMEN HTML.
-5. WARNA HEADER TABEL KONTRAST: Semua elemen \`<th>\` pada tabel HARUS diberikan atribut \`style="background-color:#0f5132; color:#ffffff; font-weight:bold; text-align:center; padding:8px;"\` secara inline agar warna header tabel muncul dengan sempurna di browser maupun di Microsoft Word.
+5. WARNA HEADER TABEL KONTRAST: Gunakan CSS ringkas di dalam tag \`<style>\` (hindari mengulang inline style panjang di setiap \`<td>\`) dengan \`th { background-color:#0f5132; color:#ffffff; font-weight:bold; text-align:center; padding:8px; }\` agar warna header muncul sempurna di browser maupun Word dan dokumen cepat diproses.
+6. KEPADATAN ISI: Tulis setiap baris tabel secara padat, substansial, terukur, dan langsung pada inti kurikulum tanpa mengulang kalimat yang sama.
 `;
 
       let docPrompt = "";
@@ -949,18 +1147,24 @@ KETENTUAN LAYOUT HTML:
       }
 
       const contents = [{ role: "user", parts: [{ text: docPrompt }] }];
-      const response = await generateContentWithRetry(ai, contents);
+      await sendStreamingJson(
+        res,
+        async (ping) => {
+          const response = await generateContentWithRetry(ai, contents, { onChunk: ping });
 
-      let htmlOutput = response?.text || "";
-      // Strip markdown code fences if model wrapped response in ```html ... ```
-      htmlOutput = htmlOutput.replace(/^```html\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
+          let htmlOutput = response?.text || "";
+          // Strip markdown code fences if model wrapped response in ```html ... ```
+          htmlOutput = htmlOutput.replace(/^```html\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
 
-      res.json({ status: "success", html: htmlOutput, docType });
+          return { status: "success", html: htmlOutput, docType };
+        },
+        "Terjadi kesalahan saat memproses Perangkat Ajar AI."
+      );
     } catch (err: any) {
       console.error("Gagal generate Perangkat Ajar AI:", err);
       res.status(500).json({
         status: "error",
-        message: err?.message || "Terjadi kesalahan saat memproses Perangkat Ajar AI."
+        message: formatGeminiApiError(err, "Terjadi kesalahan saat memproses Perangkat Ajar AI.")
       });
     }
   });
@@ -972,12 +1176,12 @@ KETENTUAN LAYOUT HTML:
       const { docType, formData } = req.body;
       const {
         pemerintah = "KEMENTERIAN AGAMA REPUBLIK INDONESIA",
-        schoolName = "MADRASAH NEGERI",
+        schoolName = "MADRASAH IBTIDAIYAH NEGERI",
         kemenagOffice = "KANTOR KEMENTERIAN AGAMA KABUPATEN",
         schoolAddress = "Jalan Pendidikan No. 1",
         subject = "Akidah Akhlak",
         singkatanMapel = "AA",
-        level = "Fase E / Kelas X",
+        level = "Fase B / Kelas IV",
         year = "2026/2027",
         totalJp = "72 JP / Tahun",
         jpPerMinggu = "2 JP/Minggu",
@@ -990,13 +1194,21 @@ KETENTUAN LAYOUT HTML:
         cpElemen = "",
         learningModel = "Discovery Learning",
         sintakModel = "1. Stimulasi/Pemberian Rangsangan, 2. Identifikasi Masalah, 3. Pengumpulan Data, 4. Pengolahan Data, 5. Pembuktian, 6. Penarikan Kesimpulan",
-        kodeTp = "TP.AA.ELE.10.01",
-        rumusanTp = "Peserta didik mampu menganalisis konsep tauhid dan Asmaul Husna secara mendalam, serta menginternalisasi nilai kasih sayang Allah Swt. dalam kehidupan sehari-hari.",
+        kodeTp = "TP.AA.AKD.4.01",
+        rumusanTp = "Peserta didik MI mampu memahami makna Asmaul Husna (Al-Malik, Al-Aziz, Al-Quddus, As-Salam, Al-Mu'min) serta membiasakan perilaku santun, menjaga kebersihan, dan saling menyayangi di lingkungan madrasah.",
         elemenCp = "Akidah",
-        jumlahPertemuan = "3",
+        jumlahPertemuan = "2",
         jpPerPertemuan = "2",
-        topikLokal = "Pelestarian Lingkungan & Budaya Kearifan Lokal Madrasah (Panca Cinta & PPRA)"
+        topikLokal = "Pembiasaan Jumat Bersih, Senyum-Salam-Sapa, & Cinta Lingkungan Madrasah Ibtidaiyah (Panca Cinta & PPRA)"
       } = formData || {};
+
+      const jpMatch = String(jpPerPertemuan || "2").match(/\d+/);
+      const jpCount = jpMatch ? Math.max(1, parseInt(jpMatch[0], 10)) : 2;
+      const isUpperSecondary = /\bfase\s*[ef]\b|\bkelas\s*(10|11|12|x|xi|xii)\b/i.test(String(level || ""));
+      const isJuniorSecondary = /\bfase\s*d\b|\bkelas\s*(7|8|9|vii|viii|ix)\b/i.test(String(level || ""));
+      const menitPerJp = isUpperSecondary ? 45 : isJuniorSecondary ? 40 : 35;
+      const totalMenitPertemuan = jpCount * menitPerJp;
+      const durasiPembukaPenutup = totalMenitPertemuan <= 75 ? 10 : 15;
 
       let docPrompt = "";
 
@@ -1005,7 +1217,7 @@ KETENTUAN LAYOUT HTML:
 - Kamu adalah Ahli Kurikulum & Pengembang Perangkat Ajar Kemenag RI, menguasai "Kurikulum Berbasis Cinta (KBC)" (turunan Kurikulum Merdeka yang mengintegrasikan Panca Cinta Kemenag & 10 Nilai PPRA: Ta'addub, Qudwah, Muwaṭanah, Tawassuṭ, Tawāzun, I'tidāl, Musāwah, Syūrā, Tasāmuh, Tathawwur wa Ibtikār).
 - Hasil WAJIB MURNI KODE HTML tanpa markdown code fences (\`\`\`html) atau teks pengantar lain.
 - SANGAT PENTING - JANGAN MEMBUAT KOP SURAT SENDIRI: Kop Surat resmi Kemenag (berisi Logo Kemenag, Logo Madrasah, ${pemerintah}, ${kemenagOffice}, ${schoolName}, ${schoolAddress}) akan disisipkan otomatis di bagian atas oleh sistem. Mulai output LANGSUNG dari Judul Dokumen! DILARANG menambahkan tag <img> atau placeholder [LOGO].
-- Gunakan CSS internal rapi dengan font sans-serif (Arial/Calibri), header tabel warna hijau Kemenag tua (#0f5132) teks putih bold.
+- Gunakan CSS internal ringkas dalam satu blok <style> (hindari mengulang inline style panjang di setiap sel <td>) dengan font sans-serif (Arial/Calibri), header tabel warna hijau Kemenag tua (#0f5132) teks putih bold. Tulis isi setiap sel secara padat, jelas, substansial, dan lengkap tanpa bertele-tele.
 - Data identitas wajib PERSIS sesuai profil guru: Instansi ${kemenagOffice}, Madrasah ${schoolName}, Alamat ${schoolAddress}, Guru ${teacher} (NIP: ${nipTeacher}), Kepala Madrasah ${principal} (NIP: ${nipPrincipal}).
 - Tanda tangan penutup 2 kolom sejajar border 0 (<table class="ttd-table" style="width:100%; border:none; margin-top:28px;">): Kepala Madrasah (${principal}, NIP: ${nipPrincipal}) di kiri & Guru Mata Pelajaran (${teacher}, NIP: ${nipTeacher}) di kanan.
 - Tanggal & Kota TTD: ${cityDate}.
@@ -1190,12 +1402,13 @@ Susun dokumen "PERENCANAAN PEMBELAJARAN (MODUL AJAR DEEP LEARNING - KBC)" untuk 
 INPUT YANG DIBERIKAN PENGGUNA
 - Rumusan lengkap TP dan Elemen CP: Kode ${kodeTp} - ${rumusanTp} | Elemen: ${elemenCp}
 - Model pembelajaran (${learningModel}) beserta sintaknya: ${sintakModel}
-- Jumlah pertemuan dan alokasi JP per pertemuan: ${jumlahPertemuan} Pertemuan x ${jpPerPertemuan} JP (${Number(jpPerPertemuan) * 45} Menit/Pertemuan)
+- Jumlah pertemuan dan alokasi JP per pertemuan: ${jumlahPertemuan} Pertemuan x ${jpCount} JP (${totalMenitPertemuan} Menit/Pertemuan, standar ${menitPerJp} menit/JP)
 - Topik/konteks lokal yang relevan: ${topikLokal}
 
 ATURAN STRUKTUR MODUL AJAR (WAJIB DIIKUTI PERSIS)
 Hasilkan MURNI KODE HTML tanpa markdown code fences (\`\`\`html). Gunakan CSS internal rapi dengan font sans-serif (Arial/Calibri), header tabel warna hijau Kemenag tua (#0f5132) teks putih bold.
 JANGAN membuat Kop Surat sendiri (Kop Surat resmi sudah disisipkan otomatis di atas). Mulai langsung dari Judul "MODUL AJAR DEEP LEARNING — KURIKULUM BERBASIS CINTA (KBC)".
+Sesuaikan bahasa, tingkat kedalaman materi, aktivitas konkret/bermain peran, dan contoh soal dengan usia perkembangan peserta didik Madrasah Ibtidaiyah (MI) pada ${level}.
 
 BAGIAN A — INFORMASI UMUM
 - Tabel identitas: Nama Penyusun, Satuan Pendidikan, Mata Pelajaran, Fase/Kelas, Kode & Judul TP, Elemen CP, Alokasi Waktu, Model Pembelajaran, Moda, Tahun Pelajaran
@@ -1216,13 +1429,13 @@ BAGIAN B — KOMPONEN INTI
   8b. Kognitif (tabel: No | Indikator | Bentuk Soal | Tindak Lanjut, 3 butir) + 5 contoh soal campuran (isian, PG, terbuka)
 - 9. KEGIATAN PEMBELAJARAN — cantumkan nama model (${learningModel}) & urutan sintak lengkap (${sintakModel}) di awal.
   UNTUK SETIAP PERTEMUAN (Pertemuan 1 s.d. ${jumlahPertemuan}), wajib memuat:
-  a. Judul pertemuan bertema naratif + Alokasi (${jpPerPertemuan} JP & ${Number(jpPerPertemuan) * 45} menit) + Sintak yang dicakup + Fokus
+  a. Judul pertemuan bertema naratif + Alokasi (${jpCount} JP & ${totalMenitPertemuan} menit) + Sintak yang dicakup + Fokus
   b. Tujuan Pertemuan (3 butir: Keterampilan, Pengetahuan, Sikap)
-  c. ● PEMBUKA (15 menit) — prinsip Deep Learning + integrasi KBC (PC & PPRA), tabel 2 kolom (Aktivitas Guru | Aktivitas Siswa) berpasangan No, 5 baris, SETIAP baris aktivitas guru MAUPUN siswa diakhiri anotasi "(PC: ... | PPRA: ...)"
+  c. ● PEMBUKA (${durasiPembukaPenutup} menit) — prinsip Deep Learning + integrasi KBC (PC & PPRA), tabel 2 kolom (Aktivitas Guru | Aktivitas Siswa) berpasangan No, 5 baris, SETIAP baris aktivitas guru MAUPUN siswa diakhiri anotasi "(PC: ... | PPRA: ...)"
   d. SINTAK [n] [Nama Sintak] (durasi menit) — prinsip pembelajaran + integrasi KBC, tabel sama seperti di atas (5 baris)
   e. Ulangi (d) untuk setiap sintak dalam pertemuan tsb (${sintakModel})
-  f. ● PENUTUP (15 menit) — format sama, 5 baris
-  Total menit per pertemuan harus sama dengan alokasi ${jpPerPertemuan} JP × 45 menit (${Number(jpPerPertemuan) * 45} menit).
+  f. ● PENUTUP (${durasiPembukaPenutup} menit) — format sama, 5 baris
+  Total menit per pertemuan harus sama dengan alokasi ${jpCount} JP × ${menitPerJp} menit (${totalMenitPertemuan} menit).
 - 10. Asesmen Formatif (tabel: No | Teknik | Instrumen | Waktu Pelaksanaan | Aspek yang Dinilai, satu baris per pertemuan) + 5 contoh soal proses pembelajaran
 - 11. Asesmen Sumatif (tabel: No | Komponen | Deskripsi Tugas | Bobot | Acuan KKTP; bobot harus total 100%)
 - 12. Pengayaan & Remedial (3 kolom: Remedial | Reguler | Pengayaan, masing-masing berisi Sasaran, Kegiatan, Waktu)
@@ -1308,17 +1521,23 @@ Layout: A4 Landscape (@media print { @page { size: A4 landscape; margin: 1.0cm; 
       }
 
       const contents = [{ role: "user", parts: [{ text: docPrompt }] }];
-      const response = await generateContentWithRetry(ai, contents);
+      await sendStreamingJson(
+        res,
+        async (ping) => {
+          const response = await generateContentWithRetry(ai, contents, { onChunk: ping });
 
-      let htmlOutput = response?.text || "";
-      htmlOutput = htmlOutput.replace(/^```html\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
+          let htmlOutput = response?.text || "";
+          htmlOutput = htmlOutput.replace(/^```html\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
 
-      res.json({ status: "success", html: htmlOutput, docType });
+          return { status: "success", html: htmlOutput, docType };
+        },
+        "Terjadi kesalahan saat memproses Perangkat Ajar KBC."
+      );
     } catch (err: any) {
       console.error("Gagal generate Perangkat Ajar KBC:", err);
       res.status(500).json({
         status: "error",
-        message: err?.message || "Terjadi kesalahan saat memproses Perangkat Ajar KBC."
+        message: formatGeminiApiError(err, "Terjadi kesalahan saat memproses Perangkat Ajar KBC.")
       });
     }
   });
@@ -1331,15 +1550,15 @@ Layout: A4 Landscape (@media print { @page { size: A4 landscape; margin: 1.0cm; 
 
       const pemerintah = formData?.pemerintah || "KEMENTERIAN AGAMA REPUBLIK INDONESIA";
       const instansiKemenag = formData?.instansiKemenag || "";
-      const school = formData?.school || "MADRASAH NEGERI";
+      const school = formData?.school || "MADRASAH IBTIDAIYAH NEGERI";
       const schoolAddress = formData?.schoolAddress || "";
       const teacher = formData?.teacher || "Agus Arifien";
       const nipTeacher = formData?.nipTeacher || "-";
       const subject = formData?.subject || "Bahasa Indonesia";
-      const level = formData?.level || "Kelas VIII / Fase D";
-      const curriculum = formData?.curriculum || "Kurikulum Merdeka";
-      const mainTopic = formData?.mainTopic || "Teks Laporan Hasil Observasi (LHO) & Artikel Ilmiah Populer";
-      const duration = formData?.duration || "90 Menit";
+      const level = formData?.level || "Fase B / Kelas IV";
+      const curriculum = formData?.curriculum || "Kurikulum Merdeka (MI)";
+      const mainTopic = formData?.mainTopic || "Gagasan Pokok Paragraf, Teks Deskripsi, & Kalimat Efektif";
+      const duration = formData?.duration || "70 Menit (2 JP)";
       const assessmentType = formData?.assessmentType || "Sumatif"; // Formatif / Sumatif
       const totalQuestions = formData?.totalQuestions || "10 Soal (5 PG, 3 Isian Singkat, 2 Uraian)";
       const cognitiveSpread = formData?.cognitiveSpread || "30% LOTS (C1-C2), 40% MOTS (C3), 30% HOTS (C4-C6)";
@@ -1415,19 +1634,23 @@ Gunakan format tabel Markdown yang rapi agar mudah dibaca dan disalin ke Word/Ex
 `;
 
       const contents = [{ role: "user", parts: [{ text: prompt }] }];
-      const response = await generateContentWithRetry(ai, contents);
-
-      const markdownOutput = response?.text || "";
-
-      res.json({
-        status: "success",
-        markdown: markdownOutput
-      });
+      await sendStreamingJson(
+        res,
+        async (ping) => {
+          const response = await generateContentWithRetry(ai, contents, { onChunk: ping });
+          const markdownOutput = response?.text || "";
+          return {
+            status: "success",
+            markdown: markdownOutput
+          };
+        },
+        "Terjadi kesalahan saat memproses Kartu Soal AI."
+      );
     } catch (err: any) {
       console.error("Gagal generate Kartu Soal AI:", err);
       res.status(500).json({
         status: "error",
-        message: err?.message || "Terjadi kesalahan saat memproses Kartu Soal AI."
+        message: formatGeminiApiError(err, "Terjadi kesalahan saat memproses Kartu Soal AI.")
       });
     }
   });
@@ -1440,26 +1663,26 @@ Gunakan format tabel Markdown yang rapi agar mudah dibaca dan disalin ke Word/Ex
 
       const pemerintah = formData?.pemerintah || "KEMENTERIAN AGAMA REPUBLIK INDONESIA";
       const instansiKemenag = formData?.instansiKemenag || "";
-      const school = formData?.school || "MADRASAH NEGERI";
+      const school = formData?.school || "MADRASAH IBTIDAIYAH NEGERI";
       const schoolAddress = formData?.schoolAddress || "";
       const teacher = formData?.teacher || "Agus Arifien";
       const nipTeacher = formData?.nipTeacher || "-";
-      const grade = formData?.grade || "Kelas VIII";
-      const topic = formData?.topic || "Peduli Lingkungan & Pengelolaan Sampah Organik";
-      const duration = formData?.duration || "4 JP (4 x 40 Menit)";
-      const location = formData?.location || "Lingkungan sekolah dan bank sampah sekitar";
+      const grade = formData?.grade || "Kelas IV (Fase B - MI)";
+      const topic = formData?.topic || "Peduli Lingkungan Madrasah & Pemilahan Sampah Organik Menjadi Kompos";
+      const duration = formData?.duration || "4 JP (4 x 35 Menit)";
+      const location = formData?.location || "Halaman & Taman Madrasah Ibtidaiyah sekitar";
       const selectedDimensions = Array.isArray(formData?.dimensions) && formData.dimensions.length > 0 
         ? formData.dimensions 
         : ["Penalaran Kritis", "Kolaborasi"];
-      const subject1 = formData?.subject1 || "IPA";
+      const subject1 = formData?.subject1 || "IPAS";
       const subject2 = formData?.subject2 || "Bahasa Indonesia";
       const pedagogicalPractice = formData?.pedagogicalPractice || "Pembelajaran Berbasis Proyek (Project-Based Learning)";
-      const learningEnvironment = formData?.learningEnvironment || "Memberi kesempatan siswa untuk mengeksplorasi dan mengamati secara langsung pemilahan sampah di lingkungan sekolah dan sekitarnya";
-      const partnership = formData?.partnership || "Kolaborasi lintas mata pelajaran IPA (analisis dekomposisi sampah) dan Bahasa Indonesia (penyusunan teks laporan hasil observasi), serta kemitraan dengan pengelola Bank Sampah";
-      const digitalTools = formData?.digitalTools || "Canva untuk infografis kampanye, Google Spreadsheet untuk pencatatan data timbangan sampah, dan video dokumentasi smartphone";
+      const learningEnvironment = formData?.learningEnvironment || "Memberi kesempatan siswa MI untuk mengamati secara langsung pemilahan sampah di halaman madrasah dan mempraktikkan pembuatan kompos sederhana";
+      const partnership = formData?.partnership || "Kolaborasi lintas mata pelajaran IPAS (mengenal sampah organik-anorganik & manfaat kompos) dan Bahasa Indonesia (menulis laporan pengamatan sederhana & poster ajakan), bersama komite madrasah";
+      const digitalTools = formData?.digitalTools || "Poster gambar sederhana kampanye madrasah bersih, tabel catatan pengamatan kelas, dan foto/video dokumentasi guru";
 
       const prompt = `
-Buatkan saya perencanaan kegiatan kokurikuler dengan format berikut. Sesuaikan tingkat kompleksitas bahasa, tujuan pembelajaran, dan kegiatan dengan jenjang kelas yang saya tentukan (SMP/MTs untuk kelas VII–IX, SMA/MA/SMK untuk kelas X–XII).
+Buatkan saya perencanaan kegiatan kokurikuler untuk jenjang Madrasah Ibtidaiyah (MI) dengan format berikut. Sesuaikan tingkat kompleksitas bahasa, tujuan pembelajaran, dan aktivitas belajar konkret dengan fase perkembangan siswa MI yang ditentukan (Fase A untuk Kelas I–II, Fase B untuk Kelas III–IV, Fase C untuk Kelas V–VI — gunakan bahasa ramah anak, konkret, kontekstual, dan menyenangkan).
 
 Instansi : ${pemerintah}${instansiKemenag ? ` — ${instansiKemenag}` : ""}
 Nama satuan pendidikan : ${school}${schoolAddress ? ` (${schoolAddress})` : ""}
@@ -1517,19 +1740,23 @@ Sajikan seluruh hasil dalam format terstruktur rapi (heading A–H sesuai di ata
 `;
 
       const contents = [{ role: "user", parts: [{ text: prompt }] }];
-      const response = await generateContentWithRetry(ai, contents);
-
-      const markdownOutput = response?.text || "";
-
-      res.json({
-        status: "success",
-        markdown: markdownOutput
-      });
+      await sendStreamingJson(
+        res,
+        async (ping) => {
+          const response = await generateContentWithRetry(ai, contents, { onChunk: ping });
+          const markdownOutput = response?.text || "";
+          return {
+            status: "success",
+            markdown: markdownOutput
+          };
+        },
+        "Terjadi kesalahan saat memproses Modul Kokurikuler AI."
+      );
     } catch (err: any) {
       console.error("Gagal generate Modul Kokurikuler AI:", err);
       res.status(500).json({
         status: "error",
-        message: err?.message || "Terjadi kesalahan saat memproses Modul Kokurikuler AI."
+        message: formatGeminiApiError(err, "Terjadi kesalahan saat memproses Modul Kokurikuler AI.")
       });
     }
   });
@@ -1542,15 +1769,15 @@ Sajikan seluruh hasil dalam format terstruktur rapi (heading A–H sesuai di ata
 
       const pemerintah = formData?.pemerintah || "KEMENTERIAN AGAMA REPUBLIK INDONESIA";
       const instansiKemenag = formData?.instansiKemenag || "KANTOR KEMENTERIAN AGAMA KABUPATEN";
-      const schoolName = formData?.school || "MADRASAH NEGERI";
+      const schoolName = formData?.school || "MADRASAH IBTIDAIYAH NEGERI";
       const schoolAddress = formData?.schoolAddress || "Jalan Pendidikan No. 1";
       const subject = formData?.subject || "Bahasa Indonesia";
-      const level = formData?.level || "Kelas VIII / Fase D";
+      const level = formData?.level || "Fase B / Kelas IV";
       const examType = formData?.examType || "Asesmen Sumatif Akhir Semester (SAS)";
       const year = formData?.year || "2026/2027 - Semester Ganjil";
       const examDate = formData?.examDate || "Senin, 1 Desember 2026";
-      const duration = formData?.duration || "90 Menit";
-      const totalQuestions = formData?.totalQuestions || "40 Butir Soal (30 Pilihan Ganda, 5 Isian Singkat, 5 Uraian)";
+      const duration = formData?.duration || "70 Menit (2 JP)";
+      const totalQuestions = formData?.totalQuestions || "25 Butir Soal (15 Pilihan Ganda, 5 Isian Singkat, 5 Uraian)";
       const rawMateriSoal = formData?.sumberMateri || "";
       const teacher = formData?.teacher || "Agus Arifien";
       const nipTeacher = formData?.nipTeacher || "-";
@@ -1781,7 +2008,7 @@ PETUNJUK STRUKTUR NASKAH YANG WAJIB DIIKUTI PERSIS:
 1. JANGAN membuat Kop Surat Sekolah/Logo sendiri (Kop Surat resmi Kemenag/Madrasah dengan Logo sudah disisipkan otomatis di bagian atas oleh sistem). Mulai langsung dari Judul Ujian (${examType} — Tahun Pelajaran ${year}) diikuti tabel identitas ujian 2 kolom (Mata Pelajaran: ${subject}, Kelas/Fase: ${level}, Hari/Tanggal: ${examDate}, Waktu: ${duration}, Penyusun: ${teacher}).
 2. Kotak identitas peserta ujian: Kolom untuk Nama Siswa (titik-titik), Nomor Peserta / Absen, Kelas / Ruang, Tanda Tangan Peserta.
 3. Petunjuk umum mengerjakan soal: Lengkap & formal (Berdoa sebelum mengerjakan, tulis identitas pada lembar yang disediakan, periksa kelengkapan soal, dahulukan soal yang dianggap mudah, gunakan bolpoin hitam/biru, dilarang menggunakan kalkulator/alat bantu/HP, periksa kembali pekerjaan sebelum diserahkan).
-4. Butir-butir soal dikelompokkan per bagian jika ada beberapa bentuk soal (misal Bagian I: Pilihan Ganda (opsi A-D untuk SMP/MTs / A-E untuk SMA/MA), Bagian II: Pilihan Ganda Kompleks / Benar-Salah, Bagian III: Isian Singkat, Bagian IV: Uraian/Esai).
+4. Butir-butir soal dikelompokkan per bagian jika ada beberapa bentuk soal (misal Bagian I: Pilihan Ganda — gunakan opsi A–C untuk MI Fase A Kelas I–II, atau opsi A–D untuk MI Fase B–C Kelas III–VI; Bagian II: Pilihan Ganda Kompleks / Benar-Salah; Bagian III: Isian Singkat; Bagian IV: Uraian/Esai). Sesuaikan bahasa dan tingkat kesulitan soal agar ramah anak dan sesuai usia siswa Madrasah Ibtidaiyah (MI).
    - Setiap bagian WAJIB memiliki petunjuk pengerjaan spesifik.
    - Penomoran soal HARUS berurutan dari 1 sampai akhir secara konsisten.
    - Opsi PG disusun rapi (gunakan tata letak 2 kolom atau 1 kolom jika opsi panjang).
@@ -1869,17 +2096,23 @@ Hasilkan MURNI kode HTML (tanpa code block markdown \`\`\`html).
       }
 
       const contents = [{ role: "user", parts: [{ text: `${commonCss}\n\n${prompt}` }] }];
-      const response = await generateContentWithRetry(ai, contents);
+      await sendStreamingJson(
+        res,
+        async (ping) => {
+          const response = await generateContentWithRetry(ai, contents, { onChunk: ping });
 
-      let htmlOutput = response?.text || "";
-      htmlOutput = htmlOutput.replace(/^```html\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
+          let htmlOutput = response?.text || "";
+          htmlOutput = htmlOutput.replace(/^```html\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
 
-      res.json({ status: "success", html: htmlOutput, docType });
+          return { status: "success", html: htmlOutput, docType };
+        },
+        "Terjadi kesalahan saat memproses Naskah Soal Ujian AI."
+      );
     } catch (err: any) {
       console.error("Gagal generate Soal Ujian AI:", err);
       res.status(500).json({
         status: "error",
-        message: err?.message || "Terjadi kesalahan saat memproses Naskah Soal Ujian AI."
+        message: formatGeminiApiError(err, "Terjadi kesalahan saat memproses Naskah Soal Ujian AI.")
       });
     }
   });

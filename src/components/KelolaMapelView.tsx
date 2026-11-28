@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { BookOpen, Plus, Trash2, Pencil, X, Save, CheckCircle2 } from "lucide-react";
 import { Mapel } from "../types";
-import { saveDocument, deleteDocument, COLLECTIONS } from "../lib/firebase";
+import { saveDocument, deleteDocument, batchSaveDocuments, COLLECTIONS } from "../lib/firebase";
+import { estimateStandardJpPerMinggu, MI_STANDARD_MAPEL_PRESET } from "../lib/kurikulumSync";
 import { 
   notifySimpanSuccess, 
   notifySimpanError, 
@@ -18,18 +19,24 @@ interface KelolaMapelViewProps {
 
 export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) => {
   const [namaMapel, setNamaMapel] = useState("");
+  const [jpPerMinggu, setJpPerMinggu] = useState<string>("2");
   const [semester, setSemester] = useState("Ganjil");
   const [tahunAjaran, setTahunAjaran] = useState("2026/2027");
+  const [isLoadingMiMapel, setIsLoadingMiMapel] = useState(false);
 
   // Edit Mapel State
   const [editingMapel, setEditingMapel] = useState<Mapel | null>(null);
   const [editNama, setEditNama] = useState("");
+  const [editJpPerMinggu, setEditJpPerMinggu] = useState<string>("2");
   const [editSemester, setEditSemester] = useState("Ganjil");
   const [editTahunAjaran, setEditTahunAjaran] = useState("2026/2027");
 
   const handleStartEdit = (m: Mapel) => {
     setEditingMapel(m);
     setEditNama(m.namaMapel);
+    setEditJpPerMinggu(
+      String(m.jpPerMinggu && m.jpPerMinggu > 0 ? m.jpPerMinggu : estimateStandardJpPerMinggu(m.namaMapel))
+    );
     setEditSemester(m.semester);
     setEditTahunAjaran(m.tahunAjaran);
   };
@@ -43,9 +50,12 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
       return;
     }
 
+    const parsedJp = Math.max(1, Math.min(20, parseInt(editJpPerMinggu, 10) || 2));
+
     const updated: Mapel = {
       ...editingMapel,
       namaMapel: editNama.trim(),
+      jpPerMinggu: parsedJp,
       semester: editSemester,
       tahunAjaran: editTahunAjaran.trim()
     };
@@ -53,7 +63,7 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
     try {
       await saveDocument(COLLECTIONS.MAPEL, editingMapel.id, updated);
       setEditingMapel(null);
-      notifyEditSuccess(`Mata pelajaran ${updated.namaMapel} berhasil diperbarui!`);
+      notifyEditSuccess(`Mata pelajaran ${updated.namaMapel} (${parsedJp} JP/Minggu) berhasil diperbarui!`);
     } catch (err: any) {
       notifyEditError(err.message || "Gagal memperbarui mapel.");
     }
@@ -66,10 +76,12 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
       return;
     }
 
+    const parsedJp = Math.max(1, Math.min(20, parseInt(jpPerMinggu, 10) || 2));
     const id = Date.now().toString();
     const newMapel: Mapel = {
       id,
       namaMapel: namaMapel.trim(),
+      jpPerMinggu: parsedJp,
       semester,
       tahunAjaran: tahunAjaran.trim()
     };
@@ -77,7 +89,8 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
     try {
       await saveDocument(COLLECTIONS.MAPEL, id, newMapel);
       setNamaMapel("");
-      notifySimpanSuccess(`Mata pelajaran ${newMapel.namaMapel} berhasil ditambahkan!`);
+      setJpPerMinggu("2");
+      notifySimpanSuccess(`Mata pelajaran ${newMapel.namaMapel} (${parsedJp} JP/Minggu) berhasil ditambahkan!`);
     } catch (err: any) {
       notifySimpanError(err.message || "Gagal menyimpan data mapel.");
     }
@@ -95,31 +108,98 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
     }
   };
 
+  const handleLoadMiMapelPreset = async () => {
+    if (isLoadingMiMapel) return;
+    const existingLower = new Set(
+      mapelList.map((m) => (m.namaMapel || "").trim().toLowerCase())
+    );
+    const missingMapel = MI_STANDARD_MAPEL_PRESET.filter(
+      (p) => !existingLower.has(p.namaMapel.toLowerCase())
+    );
+
+    if (missingMapel.length === 0) {
+      notifySimpanSuccess("Semua mata pelajaran standar MI (KMA 450/2024) sudah terdaftar!");
+      return;
+    }
+
+    setIsLoadingMiMapel(true);
+    try {
+      const now = Date.now();
+      const newMapels: Mapel[] = missingMapel.map((p, idx) => ({
+        id: `m_mi_${now}_${idx}`,
+        namaMapel: p.namaMapel,
+        jpPerMinggu: p.jpPerMinggu,
+        semester,
+        tahunAjaran: tahunAjaran.trim() || "2026/2027"
+      }));
+      await batchSaveDocuments(COLLECTIONS.MAPEL, newMapels);
+      notifySimpanSuccess(
+        `${newMapels.length} mata pelajaran standar MI (KMA 450/2024) beserta alokasi JP/Minggu berhasil dimuat!`
+      );
+    } catch (err: any) {
+      notifySimpanError(err.message || "Gagal memuat mapel standar MI.");
+    } finally {
+      setIsLoadingMiMapel(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="bg-white dark:bg-slate-800 rounded-2xl p-6 shadow-xs border border-slate-200 dark:border-slate-800 space-y-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-blue-600" />
-            Kelola Mata Pelajaran
-          </h2>
-          <p className="text-xs text-slate-500">Tambah dan kelola mata pelajaran yang diampu untuk semester berjalan.</p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-blue-600" />
+              Kelola Mata Pelajaran (Madrasah Ibtidaiyah)
+            </h2>
+            <p className="text-xs text-slate-500">Tambah dan kelola mata pelajaran MI beserta alokasi JP/Minggu (standar KMA 450/2024, 35 menit/JP).</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleLoadMiMapelPreset}
+            disabled={isLoadingMiMapel}
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-950 bg-amber-400 hover:bg-amber-300 px-3 py-1.5 rounded-xl shrink-0 self-start cursor-pointer transition-colors shadow-xs disabled:opacity-60"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>{isLoadingMiMapel ? "Memuat..." : "Muat Mapel Standar MI (KMA 450)"}</span>
+          </button>
         </div>
 
         <form
           onSubmit={handleAddMapel}
-          className="bg-slate-50 dark:bg-slate-950/50 p-4 rounded-xl border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-3"
+          className="bg-slate-50 dark:bg-slate-950/50 p-4 rounded-xl border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-6 gap-3"
         >
           <div className="md:col-span-2">
             <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Nama Mata Pelajaran *</label>
             <input
               type="text"
-              placeholder="Contoh: Matematika / Bahasa Indonesia"
+              placeholder="Contoh: Akidah Akhlak / IPAS / Matematika"
               value={namaMapel}
-              onChange={(e) => setNamaMapel(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setNamaMapel(val);
+                if (val.trim().length >= 3) {
+                  setJpPerMinggu(String(estimateStandardJpPerMinggu(val)));
+                }
+              }}
               className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 outline-none"
               required
             />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">JP / Minggu *</label>
+            <select
+              value={jpPerMinggu}
+              onChange={(e) => setJpPerMinggu(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-bold border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 outline-none cursor-pointer"
+            >
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((jp) => (
+                <option key={jp} value={String(jp)}>
+                  {jp} JP/Minggu ({jp * 36} JP/Thn)
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -134,7 +214,7 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
             </select>
           </div>
 
-          <div>
+          <div className="md:col-span-2">
             <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Tahun Ajaran</label>
             <div className="flex space-x-2">
               <input
@@ -163,6 +243,7 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
               <tr>
                 <th className="p-3 text-center w-12">No</th>
                 <th className="p-3">Mata Pelajaran</th>
+                <th className="p-3 text-center">Alokasi JP</th>
                 <th className="p-3 text-center">Semester</th>
                 <th className="p-3 text-center">Tahun Ajaran</th>
                 <th className="p-3 text-center w-20">Aksi</th>
@@ -171,15 +252,24 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
             <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
               {mapelList.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-slate-400">
+                  <td colSpan={6} className="p-8 text-center text-slate-400">
                     Belum ada mata pelajaran terdaftar.
                   </td>
                 </tr>
               ) : (
-                mapelList.map((m, idx) => (
+                mapelList.map((m, idx) => {
+                  const jpVal = m.jpPerMinggu && m.jpPerMinggu > 0
+                    ? m.jpPerMinggu
+                    : estimateStandardJpPerMinggu(m.namaMapel);
+                  return (
                   <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
                     <td className="p-3 text-center font-semibold text-slate-500">{idx + 1}</td>
                     <td className="p-3 font-bold text-slate-800 dark:text-slate-100">{m.namaMapel}</td>
+                    <td className="p-3 text-center">
+                      <span className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 px-2.5 py-1 rounded-md text-[11px] font-extrabold">
+                        {jpVal} JP/Minggu • {jpVal * 36} JP/Thn
+                      </span>
+                    </td>
                     <td className="p-3 text-center">
                       <span className="bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 px-2.5 py-1 rounded-md text-[11px] font-extrabold">
                         {m.semester}
@@ -205,7 +295,8 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -239,6 +330,21 @@ export const KelolaMapelView: React.FC<KelolaMapelViewProps> = ({ mapelList }) =
                   className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 font-bold outline-none"
                   required
                 />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Alokasi Jam (JP / Minggu) *</label>
+                <select
+                  value={editJpPerMinggu}
+                  onChange={(e) => setEditJpPerMinggu(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-bold border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none cursor-pointer"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((jp) => (
+                    <option key={jp} value={String(jp)}>
+                      {jp} JP/Minggu ({jp * 36} JP/Tahun)
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

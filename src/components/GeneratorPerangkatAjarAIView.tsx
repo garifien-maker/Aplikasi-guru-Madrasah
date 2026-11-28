@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { 
   FileCheck, 
   Sparkles, 
@@ -15,17 +15,34 @@ import {
   Building2,
   UserCheck
 } from "lucide-react";
-import { Pengaturan } from "../types";
+import { Jadwal, Kelas, Mapel, Pengaturan, Siswa } from "../types";
 import { notifySimpanSuccess, notifySimpanError, notifyUnduhSuccess } from "../lib/swal";
 import { extractSyncedProfile, composeDocumentWithOfficialKop } from "../lib/docProfileSync";
 import { parseApiJsonResponse } from "../lib/apiClient";
+import {
+  buildKelasFaseOptions,
+  computeTotalJpFromWeeklyInput,
+  generateSingkatanMapel,
+  getMingguEfektifFromLevel,
+  resolveAlokasiWaktu
+} from "../lib/kurikulumSync";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface GeneratorPerangkatAjarAIViewProps {
   config: Pengaturan;
+  kelasList?: Kelas[];
+  mapelList?: Mapel[];
+  jadwalList?: Jadwal[];
+  siswaList?: Siswa[];
 }
 
-export const GeneratorPerangkatAjarAIView: React.FC<GeneratorPerangkatAjarAIViewProps> = ({ config }) => {
+export const GeneratorPerangkatAjarAIView: React.FC<GeneratorPerangkatAjarAIViewProps> = ({
+  config,
+  kelasList = [],
+  mapelList = [],
+  jadwalList = [],
+  siswaList = []
+}) => {
   const [activeDoc, setActiveDoc] = useState<"analisis_cp" | "tp" | "atp" | "prota" | "prosem" | "kktp">("analisis_cp");
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatingProgress, setGeneratingProgress] = useState("");
@@ -49,28 +66,149 @@ export const GeneratorPerangkatAjarAIView: React.FC<GeneratorPerangkatAjarAIView
     schoolAddress: initialProfile.alamatSekolah,
     subject: "Bahasa Indonesia",
     singkatanMapel: "BI",
-    level: "Fase E / Kelas X",
+    level: "Fase B / Kelas IV",
     year: "2026/2027",
-    totalJp: "108 JP / Tahun",
-    jpPerMinggu: "3 JP/Minggu",
+    totalJp: "216 JP / Tahun",
+    jpPerMinggu: "6 JP/Minggu",
     teacher: initialProfile.namaGuru,
     nipTeacher: initialProfile.nipGuru,
     cityDate: initialProfile.kotaTanggal,
     principal: initialProfile.namaKepsek,
     nipPrincipal: initialProfile.nipKepsek,
-    cpRasional: "Pada akhir Fase E, peserta didik memiliki kemampuan berbahasa untuk berkomunikasi dan bernalar sesuai dengan tujuan, konteks sosial, akademis, dan dunia kerja. Peserta didik mampu memahami, mengolah, menginterpretasi, dan mengevaluasi berbagai tipe teks tentang topik yang beragam.",
+    cpRasional: "Pada akhir Fase B Madrasah Ibtidaiyah (MI), peserta didik memiliki kemampuan berbahasa untuk berkomunikasi dan bernalar sesuai dengan tujuan, kepada teman sebaya dan orang dewasa tentang hal-hal menarik di lingkungan madrasah dan rumah. Peserta didik mampu memahami dan menyampaikan gagasan secara santun dan percaya diri.",
     cpElemen: `Elemen 1 — Menyimak:
-Peserta didik mampu mengevaluasi dan mengkreasi informasi berupa gagasan, pikiran, perasaan, pandangan, arahan atau pesan yang akurat dari menyimak berbagai tipe teks (nonfiksi dan fiksi) dalam bentuk monolog, dialog, dan gelar wicara.
+Peserta didik mampu memahami ide pokok (gagasan) suatu pesan lisan, informasi dari media audio, teks aural (teks yang dibacakan dan/atau didengar), dan instruksi lisan yang berkaitan dengan tujuan berkomunikasi di lingkungan sekitar.
 
 Elemen 2 — Membaca dan Memirsa:
-Peserta didik mampu mengevaluasi informasi berupa gagasan, pikiran, pandangan, arahan atau pesan dari teks deskripsi, laporan, narasi, rekon, eksplanasi, eksposisi dan diskusi dari teks visual dan audiovisual untuk menemukan makna yang tersurat dan tersirat.
+Peserta didik mampu memahami pesan dan informasi tentang kehidupan sehari-hari, teks narasi, dan puisi anak dalam bentuk cetak atau elektronik serta memaknai kosakata baru dari teks yang dibaca atau tayangan yang dipirsa.
 
 Elemen 3 — Berbicara dan Mempresentasikan:
-Peserta didik mampu mengolah dan menyajikan gagasan, pikiran, pandangan, arahan atau pesan untuk tujuan pengajuan usul, perumusan masalah, dan solusi dalam bentuk monolog, dialog, dan gelar wicara secara logis, runtut, kritis, dan kreatif.
+Peserta didik mampu berbicara dengan pilihan kata dan sikap tubuh/gestur yang santun, menggunakan volume dan intonasi yang tepat sesuai konteks, serta menceritakan kembali informasi dari teks yang dibaca atau didengar.
 
 Elemen 4 — Menulis:
-Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertulis untuk berbagai tujuan secara logis, kritis, dan kreatif dalam bentuk teks informasional dan/atau fiksi. Peserta didik mampu menulis teks eksposisi, laporan, dan teks prosedur.`
+Peserta didik mampu menulis teks narasi, teks deskripsi, teks rekon, teks prosedur, dan teks eksposisi sederhana dengan rangkaian kalimat yang beragam, informasi yang rinci dan akurat, serta kaidah penulisan huruf kapital dan tanda baca yang tepat.`
   });
+
+  const hasUserSelectedMapelRef = useRef(false);
+  const hasUserSelectedKelasRef = useRef(false);
+
+  const kelasFaseOptions = useMemo(
+    () => buildKelasFaseOptions(kelasList, siswaList, jadwalList),
+    [kelasList, siswaList, jadwalList]
+  );
+
+  const uniqueMapelOptions = useMemo(() => {
+    const byLower = new Map<string, Mapel>();
+    mapelList.forEach((m) => {
+      const name = (m.namaMapel || "").trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      const existing = byLower.get(key);
+      if (!existing || ((m.jpPerMinggu || 0) > 0 && !(existing.jpPerMinggu || 0))) {
+        byLower.set(key, m);
+      }
+    });
+    return Array.from(byLower.values()).sort((a, b) =>
+      a.namaMapel.localeCompare(b.namaMapel, "id", { sensitivity: "base" })
+    );
+  }, [mapelList]);
+
+  useEffect(() => {
+    if (uniqueMapelOptions.length === 0 && kelasFaseOptions.length === 0) return;
+
+    setFormData((prev) => {
+      const nextSubject =
+        !hasUserSelectedMapelRef.current && uniqueMapelOptions.length > 0
+          ? uniqueMapelOptions[0].namaMapel
+          : prev.subject;
+      const matchedKelasOpt =
+        !hasUserSelectedKelasRef.current && kelasFaseOptions.length > 0
+          ? kelasFaseOptions[0]
+          : kelasFaseOptions.find((k) => k.value === prev.level);
+      const nextLevel = matchedKelasOpt ? matchedKelasOpt.value : prev.level;
+      const matchedMapel = uniqueMapelOptions.find(
+        (m) => m.namaMapel.trim().toLowerCase() === nextSubject.trim().toLowerCase()
+      );
+      const alokasi = resolveAlokasiWaktu(
+        nextSubject,
+        nextLevel,
+        mapelList,
+        jadwalList,
+        matchedKelasOpt?.kelasName
+      );
+
+      return {
+        ...prev,
+        subject: nextSubject,
+        singkatanMapel: generateSingkatanMapel(nextSubject),
+        level: nextLevel,
+        year: matchedMapel?.tahunAjaran || matchedKelasOpt?.tahunAjaran || prev.year,
+        jpPerMinggu: alokasi.jpPerMingguLabel,
+        totalJp: alokasi.totalJpLabel
+      };
+    });
+  }, [uniqueMapelOptions, kelasFaseOptions, mapelList, jadwalList]);
+
+  const handleSelectMapel = (selectedSubject: string) => {
+    hasUserSelectedMapelRef.current = true;
+    const matchedMapel = uniqueMapelOptions.find(
+      (m) => m.namaMapel.trim().toLowerCase() === selectedSubject.trim().toLowerCase()
+    );
+    const matchedKelas = kelasFaseOptions.find((k) => k.value === formData.level);
+    const alokasi = resolveAlokasiWaktu(
+      selectedSubject,
+      formData.level,
+      mapelList,
+      jadwalList,
+      matchedKelas?.kelasName
+    );
+    setFormData((prev) => ({
+      ...prev,
+      subject: selectedSubject,
+      singkatanMapel: generateSingkatanMapel(selectedSubject),
+      year: matchedMapel?.tahunAjaran || prev.year,
+      jpPerMinggu: alokasi.jpPerMingguLabel,
+      totalJp: alokasi.totalJpLabel
+    }));
+  };
+
+  const handleSelectKelas = (selectedLevel: string) => {
+    hasUserSelectedKelasRef.current = true;
+    const matchedKelas = kelasFaseOptions.find((k) => k.value === selectedLevel);
+    const alokasi = resolveAlokasiWaktu(
+      formData.subject,
+      selectedLevel,
+      mapelList,
+      jadwalList,
+      matchedKelas?.kelasName
+    );
+    setFormData((prev) => ({
+      ...prev,
+      level: selectedLevel,
+      year: matchedKelas?.tahunAjaran || prev.year,
+      jpPerMinggu: alokasi.jpPerMingguLabel,
+      totalJp: alokasi.totalJpLabel
+    }));
+  };
+
+  const handleChangeJpPerMinggu = (jpValue: string) => {
+    const computed = computeTotalJpFromWeeklyInput(jpValue, formData.level);
+    setFormData((prev) => ({
+      ...prev,
+      jpPerMinggu: jpValue,
+      totalJp: computed.totalJpLabel || prev.totalJp
+    }));
+  };
+
+  const activeMingguEfektif = getMingguEfektifFromLevel(formData.level);
+
+  const jpPerMingguSelectOptions = useMemo(() => {
+    const base = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `${n} JP/Minggu`);
+    if (formData.jpPerMinggu && !base.includes(formData.jpPerMinggu)) {
+      return [formData.jpPerMinggu, ...base];
+    }
+    return base;
+  }, [formData.jpPerMinggu]);
 
   useEffect(() => {
     const p = extractSyncedProfile(config);
@@ -133,29 +271,29 @@ Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertu
       schoolAddress: p.alamatSekolah,
       subject: "Bahasa Indonesia",
       singkatanMapel: "BI",
-      level: "Fase E / Kelas X",
+      level: "Fase B / Kelas IV",
       year: "2026/2027",
-      totalJp: "108 JP / Tahun",
-      jpPerMinggu: "3 JP/Minggu",
+      totalJp: "216 JP / Tahun",
+      jpPerMinggu: "6 JP/Minggu",
       teacher: p.namaGuru,
       nipTeacher: p.nipGuru,
       cityDate: p.kotaTanggal,
       principal: p.namaKepsek,
       nipPrincipal: p.nipKepsek,
-      cpRasional: "Pada akhir Fase E, peserta didik memiliki kemampuan berbahasa untuk berkomunikasi dan bernalar sesuai dengan tujuan, konteks sosial, akademis, dan dunia kerja. Peserta didik mampu memahami, mengolah, menginterpretasi, dan mengevaluasi berbagai tipe teks tentang topik yang beragam.",
+      cpRasional: "Pada akhir Fase B Madrasah Ibtidaiyah (MI), peserta didik memiliki kemampuan berbahasa untuk berkomunikasi dan bernalar sesuai dengan tujuan, kepada teman sebaya dan orang dewasa tentang hal-hal menarik di lingkungan madrasah dan rumah. Peserta didik mampu memahami dan menyampaikan gagasan secara santun dan percaya diri.",
       cpElemen: `Elemen 1 — Menyimak:
-Peserta didik mampu mengevaluasi dan mengkreasi informasi berupa gagasan, pikiran, perasaan, pandangan, arahan atau pesan yang akurat dari menyimak berbagai tipe teks (nonfiksi dan fiksi) dalam bentuk monolog, dialog, dan gelar wicara.
+Peserta didik mampu memahami ide pokok (gagasan) suatu pesan lisan, informasi dari media audio, teks aural (teks yang dibacakan dan/atau didengar), dan instruksi lisan yang berkaitan dengan tujuan berkomunikasi di lingkungan sekitar.
 
 Elemen 2 — Membaca dan Memirsa:
-Peserta didik mampu mengevaluasi informasi berupa gagasan, pikiran, pandangan, arahan atau pesan dari teks deskripsi, laporan, narasi, rekon, eksplanasi, eksposisi dan diskusi dari teks visual dan audiovisual untuk menemukan makna yang tersurat dan tersirat.
+Peserta didik mampu memahami pesan dan informasi tentang kehidupan sehari-hari, teks narasi, dan puisi anak dalam bentuk cetak atau elektronik serta memaknai kosakata baru dari teks yang dibaca atau tayangan yang dipirsa.
 
 Elemen 3 — Berbicara dan Mempresentasikan:
-Peserta didik mampu mengolah dan menyajikan gagasan, pikiran, pandangan, arahan atau pesan untuk tujuan pengajuan usul, perumusan masalah, dan solusi dalam bentuk monolog, dialog, dan gelar wicara secara logis, runtut, kritis, dan kreatif.
+Peserta didik mampu berbicara dengan pilihan kata dan sikap tubuh/gestur yang santun, menggunakan volume dan intonasi yang tepat sesuai konteks, serta menceritakan kembali informasi dari teks yang dibaca atau didengar.
 
 Elemen 4 — Menulis:
-Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertulis untuk berbagai tujuan secara logis, kritis, dan kreatif dalam bentuk teks informasional dan/atau fiksi.`
+Peserta didik mampu menulis teks narasi, teks deskripsi, teks rekon, teks prosedur, dan teks eksposisi sederhana dengan rangkaian kalimat yang beragam, informasi yang rinci dan akurat, serta kaidah penulisan huruf kapital dan tanda baca yang tepat.`
     });
-    notifySimpanSuccess("Contoh data Bahasa Indonesia berhasil dimuat dengan profil Anda!");
+    notifySimpanSuccess("Contoh data Bahasa Indonesia MI (Fase B / Kelas IV) berhasil dimuat dengan profil Anda!");
   };
 
   // Helper to sanitize HTML output and compose official synced Kop Surat
@@ -533,13 +671,37 @@ Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertu
           </div>
 
           <div>
-            <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Mata Pelajaran</label>
-            <input
-              type="text"
+            <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+              <span>Mata Pelajaran</span>
+              <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                Sinkron Kelola Mapel
+              </span>
+            </label>
+            <select
               value={formData.subject}
-              onChange={(e) => setFormData({ ...formData, subject: e.target.value })}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
-            />
+              onChange={(e) => handleSelectMapel(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+            >
+              {uniqueMapelOptions.length === 0 ? (
+                <option value={formData.subject}>{formData.subject}</option>
+              ) : (
+                <>
+                  {!uniqueMapelOptions.some(
+                    (m) => m.namaMapel.trim().toLowerCase() === formData.subject.trim().toLowerCase()
+                  ) && (
+                    <option value={formData.subject}>{formData.subject}</option>
+                  )}
+                  {uniqueMapelOptions.map((m) => {
+                    const resolved = resolveAlokasiWaktu(m.namaMapel, formData.level, mapelList, jadwalList);
+                    return (
+                      <option key={m.id} value={m.namaMapel}>
+                        {m.namaMapel} ({resolved.jpPerMingguLabel})
+                      </option>
+                    );
+                  })}
+                </>
+              )}
+            </select>
           </div>
 
           <div>
@@ -553,13 +715,32 @@ Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertu
           </div>
 
           <div>
-            <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Fase / Kelas</label>
-            <input
-              type="text"
+            <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+              <span>Fase / Kelas</span>
+              <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                Sinkron Kelola Kelas
+              </span>
+            </label>
+            <select
               value={formData.level}
-              onChange={(e) => setFormData({ ...formData, level: e.target.value })}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
-            />
+              onChange={(e) => handleSelectKelas(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+            >
+              {kelasFaseOptions.length === 0 ? (
+                <option value={formData.level}>{formData.level}</option>
+              ) : (
+                <>
+                  {!kelasFaseOptions.some((k) => k.value === formData.level) && (
+                    <option value={formData.level}>{formData.level}</option>
+                  )}
+                  {kelasFaseOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.value}
+                    </option>
+                  ))}
+                </>
+              )}
+            </select>
           </div>
 
           <div>
@@ -573,13 +754,38 @@ Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertu
           </div>
 
           <div>
-            <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Alokasi Waktu Total</label>
+            <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+              <span>Alokasi Waktu Total</span>
+              <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                Auto ({activeMingguEfektif} mgg/thn)
+              </span>
+            </label>
             <input
               type="text"
               value={formData.totalJp}
               onChange={(e) => setFormData({ ...formData, totalJp: e.target.value })}
               className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
             />
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+              <span>JP per Minggu</span>
+              <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                Otomatis Mapel
+              </span>
+            </label>
+            <select
+              value={formData.jpPerMinggu}
+              onChange={(e) => handleChangeJpPerMinggu(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+            >
+              {jpPerMingguSelectOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -628,16 +834,6 @@ Peserta didik mampu menulis gagasan, pikiran, pandangan, arahan atau pesan tertu
               type="text"
               value={formData.nipPrincipal}
               onChange={(e) => setFormData({ ...formData, nipPrincipal: e.target.value })}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
-            />
-          </div>
-
-          <div>
-            <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">JP per Minggu</label>
-            <input
-              type="text"
-              value={formData.jpPerMinggu}
-              onChange={(e) => setFormData({ ...formData, jpPerMinggu: e.target.value })}
               className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
             />
           </div>

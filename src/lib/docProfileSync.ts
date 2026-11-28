@@ -45,7 +45,7 @@ export function extractSyncedProfile(config: Pengaturan): SyncedDocumentProfile 
       ? config.Instansi_Kemenag
       : "KANTOR KEMENTERIAN AGAMA KABUPATEN"
   ).trim();
-  const namaSekolah = (config.Nama_Sekolah || "MADRASAH NEGERI").trim();
+  const namaSekolah = (config.Nama_Sekolah || "MADRASAH IBTIDAIYAH NEGERI").trim();
   const alamatSekolah = (config.Alamat_Sekolah || "Jalan Pendidikan No. 1").trim();
   const namaGuru = (config.Nama_Guru || "Agus Arifien").trim();
   const nipGuru = (config.NIP_Guru || "-").trim();

@@ -154,8 +154,8 @@ export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList, kel
   const downloadTemplate = () => {
     try {
       const data = [
-        { NISN: "0012345678", "Nama Siswa": "Ahmad Fulan", Kelas: "VII A" },
-        { NISN: "0012345679", "Nama Siswa": "Siti Aminah", Kelas: "VII A" }
+        { NISN: "0012345678", "Nama Siswa": "Ahmad Fulan", Kelas: "IV A" },
+        { NISN: "0012345679", "Nama Siswa": "Siti Aminah", Kelas: "V A" }
       ];
       const worksheet = XLSX.utils.json_to_sheet(data);
       const workbook = XLSX.utils.book_new();
@@ -313,7 +313,7 @@ export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList, kel
               ) : (
                 <input
                   type="text"
-                  placeholder="Contoh: VII A"
+                  placeholder="Contoh: IV A"
                   value={kelas}
                   onChange={(e) => setKelas(e.target.value)}
                   className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 outline-none"

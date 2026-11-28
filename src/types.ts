@@ -21,6 +21,7 @@ export interface Mapel {
   namaMapel: string;
   semester: string;
   tahunAjaran: string;
+  jpPerMinggu?: number;
   updatedAt?: number;
 }
 

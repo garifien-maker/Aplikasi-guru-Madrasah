@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { 
   FileCheck, 
   Sparkles, 
@@ -19,17 +19,34 @@ import {
   BookMarked,
   LayoutList
 } from "lucide-react";
-import { Pengaturan } from "../types";
+import { Jadwal, Kelas, Mapel, Pengaturan, Siswa } from "../types";
 import { notifySimpanSuccess, notifySimpanError, notifyUnduhSuccess } from "../lib/swal";
 import { extractSyncedProfile, composeDocumentWithOfficialKop } from "../lib/docProfileSync";
 import { parseApiJsonResponse } from "../lib/apiClient";
+import {
+  buildKelasFaseOptions,
+  computeTotalJpFromWeeklyInput,
+  generateSingkatanMapel,
+  getMingguEfektifFromLevel,
+  resolveAlokasiWaktu
+} from "../lib/kurikulumSync";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface PerangkatAjarKBCViewProps {
   config: Pengaturan;
+  kelasList?: Kelas[];
+  mapelList?: Mapel[];
+  jadwalList?: Jadwal[];
+  siswaList?: Siswa[];
 }
 
-export const PerangkatAjarKBCView: React.FC<PerangkatAjarKBCViewProps> = ({ config }) => {
+export const PerangkatAjarKBCView: React.FC<PerangkatAjarKBCViewProps> = ({
+  config,
+  kelasList = [],
+  mapelList = [],
+  jadwalList = [],
+  siswaList = []
+}) => {
   const [activeDoc, setActiveDoc] = useState<
     "analisis_cp" | "tp" | "atp" | "prota" | "prosem" | "kktp" | "modul_ajar" | "lkpd" | "rubrik"
   >("analisis_cp");
@@ -62,7 +79,7 @@ export const PerangkatAjarKBCView: React.FC<PerangkatAjarKBCViewProps> = ({ conf
     schoolAddress: initialProfile.alamatSekolah,
     subject: "Akidah Akhlak",
     singkatanMapel: "AA",
-    level: "Fase E / Kelas X",
+    level: "Fase B / Kelas IV",
     year: "2026/2027",
     totalJp: "72 JP / Tahun",
     jpPerMinggu: "2 JP/Minggu",
@@ -72,15 +89,15 @@ export const PerangkatAjarKBCView: React.FC<PerangkatAjarKBCViewProps> = ({ conf
     principal: initialProfile.namaKepsek,
     nipPrincipal: initialProfile.nipKepsek,
     learningModel: "Discovery Learning",
-    cpRasional: "Kurikulum Berbasis Cinta (KBC) mengintegrasikan Panca Cinta Kemenag (Cinta Allah & Rasul, Cinta Diri & Sesama, Cinta Ilmu, Cinta Bangsa & Negara, Cinta Alam) serta 10 Nilai PPRA (Ta'addub, Qudwah, Muwaṭanah, Tawassuṭ, Tawāzun, I'tidāl, Musāwah, Syūrā, Tasāmuh, Tathawwur wa Ibtikār). Membentuk peserta didik madrasah yang berkeadaban, bernalar kritis, dan berakhlak mulia.",
+    cpRasional: "Kurikulum Berbasis Cinta (KBC) di Madrasah Ibtidaiyah (MI) mengintegrasikan Panca Cinta Kemenag (Cinta Allah & Rasul, Cinta Diri & Sesama, Cinta Ilmu, Cinta Bangsa & Negara, Cinta Alam) serta 10 Nilai PPRA (Ta'addub, Qudwah, Muwaṭanah, Tawassuṭ, Tawāzun, I'tidāl, Musāwah, Syūrā, Tasāmuh, Tathawwur wa Ibtikār) untuk membentuk peserta didik MI yang beriman, ceria, bernalar kritis, dan berakhlak mulia.",
     cpElemen: `Elemen 1 — Akidah:
-Peserta didik mampu menganalisis sifat-sifat Allah Swt., konsep tauhid, dan Asmaul Husna secara mendalam serta menginternalisasi nilai kasih sayang dan keagungan Allah dalam kehidupan sehari-hari.
+Peserta didik MI mampu memahami sifat-sifat Allah Swt., kalimat tayyibah (Subhanallah, Masya Allah, Allahu Akbar), dan Asmaul Husna (Al-Malik, Al-Aziz, Al-Quddus, As-Salam, Al-Mu'min) serta menumbuhkan rasa cinta dan syukur kepada Allah Swt. dalam kehidupan sehari-hari.
 
 Elemen 2 — Akhlak:
-Peserta didik mampu menganalisis dan membiasakan akhlak terpuji (mahmudah) seperti ta'addub, tasamuh, dan qudwah, serta menghindari akhlak tercela (mazmumah) dalam interaksi sosial dan digital.
+Peserta didik MI mampu memahami dan membiasakan akhlak terpuji (amanah, rendah hati, peduli, saling menghormati) serta menjauhi perilaku tercela dalam pergaulan di rumah dan di madrasah.
 
 Elemen 3 — Adab:
-Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manusia, serta lingkungan hidup berbasis kepedulian dan cinta kasih sesama.`
+Peserta didik MI mampu mempraktikkan adab berteman, adab kepada orang tua dan guru, serta adab menjaga kebersihan dan kelestarian lingkungan madrasah dengan penuh kasih sayang.`
   });
 
   // Data Form KHUSUS Modul Ajar, LKPD, & Rubrik (Dokumen 7-9)
@@ -90,22 +107,254 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
     schoolName: initialProfile.namaSekolah,
     schoolAddress: initialProfile.alamatSekolah,
     subject: "Akidah Akhlak",
-    level: "Fase E / Kelas X",
+    level: "Fase B / Kelas IV",
     year: "2026/2027",
     teacher: initialProfile.namaGuru,
     nipTeacher: initialProfile.nipGuru,
     cityDate: initialProfile.kotaTanggal,
     principal: initialProfile.namaKepsek,
     nipPrincipal: initialProfile.nipKepsek,
-    kodeTp: "TP.AA.ELE.10.01",
-    rumusanTp: "Peserta didik mampu menganalisis konsep tauhid dan Asmaul Husna secara mendalam, serta menginternalisasi nilai kasih sayang Allah Swt. dalam kehidupan sehari-hari dan kearifan lokal.",
+    kodeTp: "TP.AA.AKD.4.01",
+    rumusanTp: "Peserta didik MI mampu memahami makna Asmaul Husna (Al-Malik, Al-Aziz, Al-Quddus, As-Salam, Al-Mu'min) serta membiasakan perilaku santun, menjaga kebersihan, dan saling menyayangi di lingkungan madrasah.",
     elemenCp: "Akidah",
     learningModel: "Discovery Learning",
     sintakModel: "1. Stimulasi/Pemberian Rangsangan, 2. Identifikasi Masalah, 3. Pengumpulan Data, 4. Pengolahan Data, 5. Pembuktian, 6. Penarikan Kesimpulan",
-    jumlahPertemuan: "3",
+    jumlahPertemuan: "2",
     jpPerPertemuan: "2",
-    topikLokal: "Pelestarian Lingkungan & Budaya Kearifan Lokal Madrasah (Panca Cinta & PPRA)"
+    topikLokal: "Pembiasaan Jumat Bersih, Senyum-Salam-Sapa, & Cinta Lingkungan Madrasah Ibtidaiyah (Panca Cinta & PPRA)"
   });
+
+  const hasUserSelectedMapelRef = useRef(false);
+  const hasUserSelectedKelasRef = useRef(false);
+
+  // Synced dropdown options from Kelola Kelas & Kelola Mapel
+  const kelasFaseOptions = useMemo(
+    () => buildKelasFaseOptions(kelasList, siswaList, jadwalList),
+    [kelasList, siswaList, jadwalList]
+  );
+
+  const uniqueMapelOptions = useMemo(() => {
+    const byLower = new Map<string, Mapel>();
+    mapelList.forEach((m) => {
+      const name = (m.namaMapel || "").trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      const existing = byLower.get(key);
+      if (!existing || ((m.jpPerMinggu || 0) > 0 && !(existing.jpPerMinggu || 0))) {
+        byLower.set(key, m);
+      }
+    });
+    return Array.from(byLower.values()).sort((a, b) =>
+      a.namaMapel.localeCompare(b.namaMapel, "id", { sensitivity: "base" })
+    );
+  }, [mapelList]);
+
+  // Auto-sync initial Mapel & Kelas from Firestore master data once available
+  useEffect(() => {
+    if (uniqueMapelOptions.length === 0 && kelasFaseOptions.length === 0) return;
+
+    setFormData((prev) => {
+      const nextSubject =
+        !hasUserSelectedMapelRef.current && uniqueMapelOptions.length > 0
+          ? uniqueMapelOptions[0].namaMapel
+          : prev.subject;
+
+      const matchedKelasOpt =
+        !hasUserSelectedKelasRef.current && kelasFaseOptions.length > 0
+          ? kelasFaseOptions[0]
+          : kelasFaseOptions.find((k) => k.value === prev.level);
+
+      const nextLevel = matchedKelasOpt ? matchedKelasOpt.value : prev.level;
+      const matchedMapel = uniqueMapelOptions.find(
+        (m) => m.namaMapel.trim().toLowerCase() === nextSubject.trim().toLowerCase()
+      );
+      const alokasi = resolveAlokasiWaktu(
+        nextSubject,
+        nextLevel,
+        mapelList,
+        jadwalList,
+        matchedKelasOpt?.kelasName
+      );
+
+      return {
+        ...prev,
+        subject: nextSubject,
+        singkatanMapel: generateSingkatanMapel(nextSubject),
+        level: nextLevel,
+        year: matchedMapel?.tahunAjaran || matchedKelasOpt?.tahunAjaran || prev.year,
+        jpPerMinggu: alokasi.jpPerMingguLabel,
+        totalJp: alokasi.totalJpLabel
+      };
+    });
+
+    setFormDataModul((prev) => {
+      const nextSubject =
+        !hasUserSelectedMapelRef.current && uniqueMapelOptions.length > 0
+          ? uniqueMapelOptions[0].namaMapel
+          : prev.subject;
+      const matchedKelasOpt =
+        !hasUserSelectedKelasRef.current && kelasFaseOptions.length > 0
+          ? kelasFaseOptions[0]
+          : kelasFaseOptions.find((k) => k.value === prev.level);
+      const nextLevel = matchedKelasOpt ? matchedKelasOpt.value : prev.level;
+      const matchedMapel = uniqueMapelOptions.find(
+        (m) => m.namaMapel.trim().toLowerCase() === nextSubject.trim().toLowerCase()
+      );
+      const alokasi = resolveAlokasiWaktu(
+        nextSubject,
+        nextLevel,
+        mapelList,
+        jadwalList,
+        matchedKelasOpt?.kelasName
+      );
+
+      return {
+        ...prev,
+        subject: nextSubject,
+        level: nextLevel,
+        year: matchedMapel?.tahunAjaran || matchedKelasOpt?.tahunAjaran || prev.year,
+        jpPerPertemuan: String(alokasi.jpPerMinggu)
+      };
+    });
+  }, [uniqueMapelOptions, kelasFaseOptions, mapelList, jadwalList]);
+
+  const handleSelectAdminMapel = (selectedSubject: string) => {
+    hasUserSelectedMapelRef.current = true;
+    const matchedMapel = uniqueMapelOptions.find(
+      (m) => m.namaMapel.trim().toLowerCase() === selectedSubject.trim().toLowerCase()
+    );
+    const matchedKelas = kelasFaseOptions.find((k) => k.value === formData.level);
+    const alokasi = resolveAlokasiWaktu(
+      selectedSubject,
+      formData.level,
+      mapelList,
+      jadwalList,
+      matchedKelas?.kelasName
+    );
+    const singkatan = generateSingkatanMapel(selectedSubject);
+
+    setFormData((prev) => ({
+      ...prev,
+      subject: selectedSubject,
+      singkatanMapel: singkatan,
+      year: matchedMapel?.tahunAjaran || prev.year,
+      jpPerMinggu: alokasi.jpPerMingguLabel,
+      totalJp: alokasi.totalJpLabel
+    }));
+    setFormDataModul((prev) => ({
+      ...prev,
+      subject: selectedSubject,
+      year: matchedMapel?.tahunAjaran || prev.year,
+      jpPerPertemuan: String(alokasi.jpPerMinggu)
+    }));
+  };
+
+  const handleSelectAdminKelas = (selectedLevel: string) => {
+    hasUserSelectedKelasRef.current = true;
+    const matchedKelas = kelasFaseOptions.find((k) => k.value === selectedLevel);
+    const alokasi = resolveAlokasiWaktu(
+      formData.subject,
+      selectedLevel,
+      mapelList,
+      jadwalList,
+      matchedKelas?.kelasName
+    );
+
+    setFormData((prev) => ({
+      ...prev,
+      level: selectedLevel,
+      year: matchedKelas?.tahunAjaran || prev.year,
+      jpPerMinggu: alokasi.jpPerMingguLabel,
+      totalJp: alokasi.totalJpLabel
+    }));
+    setFormDataModul((prev) => ({
+      ...prev,
+      level: selectedLevel,
+      year: matchedKelas?.tahunAjaran || prev.year,
+      jpPerPertemuan: String(alokasi.jpPerMinggu)
+    }));
+  };
+
+  const handleChangeJpPerMinggu = (jpValue: string) => {
+    const computed = computeTotalJpFromWeeklyInput(jpValue, formData.level);
+    setFormData((prev) => ({
+      ...prev,
+      jpPerMinggu: jpValue,
+      totalJp: computed.totalJpLabel || prev.totalJp
+    }));
+    if (computed.jpNum) {
+      setFormDataModul((prev) => ({
+        ...prev,
+        jpPerPertemuan: String(computed.jpNum)
+      }));
+    }
+  };
+
+  const handleSelectModulMapel = (selectedSubject: string) => {
+    hasUserSelectedMapelRef.current = true;
+    const matchedMapel = uniqueMapelOptions.find(
+      (m) => m.namaMapel.trim().toLowerCase() === selectedSubject.trim().toLowerCase()
+    );
+    const matchedKelas = kelasFaseOptions.find((k) => k.value === formDataModul.level);
+    const alokasi = resolveAlokasiWaktu(
+      selectedSubject,
+      formDataModul.level,
+      mapelList,
+      jadwalList,
+      matchedKelas?.kelasName
+    );
+
+    setFormDataModul((prev) => ({
+      ...prev,
+      subject: selectedSubject,
+      year: matchedMapel?.tahunAjaran || prev.year,
+      jpPerPertemuan: String(alokasi.jpPerMinggu)
+    }));
+    setFormData((prev) => ({
+      ...prev,
+      subject: selectedSubject,
+      singkatanMapel: generateSingkatanMapel(selectedSubject),
+      year: matchedMapel?.tahunAjaran || prev.year,
+      jpPerMinggu: alokasi.jpPerMingguLabel,
+      totalJp: alokasi.totalJpLabel
+    }));
+  };
+
+  const handleSelectModulKelas = (selectedLevel: string) => {
+    hasUserSelectedKelasRef.current = true;
+    const matchedKelas = kelasFaseOptions.find((k) => k.value === selectedLevel);
+    const alokasi = resolveAlokasiWaktu(
+      formDataModul.subject,
+      selectedLevel,
+      mapelList,
+      jadwalList,
+      matchedKelas?.kelasName
+    );
+
+    setFormDataModul((prev) => ({
+      ...prev,
+      level: selectedLevel,
+      year: matchedKelas?.tahunAjaran || prev.year,
+      jpPerPertemuan: String(alokasi.jpPerMinggu)
+    }));
+    setFormData((prev) => ({
+      ...prev,
+      level: selectedLevel,
+      year: matchedKelas?.tahunAjaran || prev.year,
+      jpPerMinggu: alokasi.jpPerMingguLabel,
+      totalJp: alokasi.totalJpLabel
+    }));
+  };
+
+  const activeMingguEfektif = getMingguEfektifFromLevel(formData.level);
+
+  const jpPerMingguSelectOptions = useMemo(() => {
+    const base = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `${n} JP/Minggu`);
+    if (formData.jpPerMinggu && !base.includes(formData.jpPerMinggu)) {
+      return [formData.jpPerMinggu, ...base];
+    }
+    return base;
+  }, [formData.jpPerMinggu]);
 
   // Auto-sync profile changes from Menu Pengaturan into both KBC forms
   useEffect(() => {
@@ -205,7 +454,7 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
       schoolAddress: p.alamatSekolah,
       subject: "Akidah Akhlak",
       singkatanMapel: "AA",
-      level: "Fase E / Kelas X",
+      level: "Fase B / Kelas IV",
       year: "2026/2027",
       totalJp: "72 JP / Tahun",
       jpPerMinggu: "2 JP/Minggu",
@@ -215,17 +464,17 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
       principal: p.namaKepsek,
       nipPrincipal: p.nipKepsek,
       learningModel: "Discovery Learning",
-      cpRasional: "Kurikulum Berbasis Cinta (KBC) mengintegrasikan Panca Cinta Kemenag (Cinta Allah & Rasul, Cinta Diri & Sesama, Cinta Ilmu, Cinta Bangsa & Negara, Cinta Alam) serta 10 Nilai PPRA (Ta'addub, Qudwah, Muwaṭanah, Tawassuṭ, Tawāzun, I'tidāl, Musāwah, Syūrā, Tasāmuh, Tathawwur wa Ibtikār). Membentuk peserta didik madrasah yang berkeadaban, bernalar kritis, dan berakhlak mulia.",
+      cpRasional: "Kurikulum Berbasis Cinta (KBC) di Madrasah Ibtidaiyah (MI) mengintegrasikan Panca Cinta Kemenag (Cinta Allah & Rasul, Cinta Diri & Sesama, Cinta Ilmu, Cinta Bangsa & Negara, Cinta Alam) serta 10 Nilai PPRA (Ta'addub, Qudwah, Muwaṭanah, Tawassuṭ, Tawāzun, I'tidāl, Musāwah, Syūrā, Tasāmuh, Tathawwur wa Ibtikār) untuk membentuk peserta didik MI yang beriman, ceria, bernalar kritis, dan berakhlak mulia.",
       cpElemen: `Elemen 1 — Akidah:
-Peserta didik mampu menganalisis sifat-sifat Allah Swt., konsep tauhid, dan Asmaul Husna secara mendalam serta menginternalisasi nilai kasih sayang dan keagungan Allah dalam kehidupan sehari-hari.
+Peserta didik MI mampu memahami sifat-sifat Allah Swt., kalimat tayyibah (Subhanallah, Masya Allah, Allahu Akbar), dan Asmaul Husna (Al-Malik, Al-Aziz, Al-Quddus, As-Salam, Al-Mu'min) serta menumbuhkan rasa cinta dan syukur kepada Allah Swt. dalam kehidupan sehari-hari.
 
 Elemen 2 — Akhlak:
-Peserta didik mampu menganalisis dan membiasakan akhlak terpuji (mahmudah) seperti ta'addub, tasamuh, dan qudwah, serta menghindari akhlak tercela (mazmumah) dalam interaksi sosial dan digital.
+Peserta didik MI mampu memahami dan membiasakan akhlak terpuji (amanah, rendah hati, peduli, saling menghormati) serta menjauhi perilaku tercela dalam pergaulan di rumah dan di madrasah.
 
 Elemen 3 — Adab:
-Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manusia, serta lingkungan hidup berbasis kepedulian dan cinta kasih sesama.`
+Peserta didik MI mampu mempraktikkan adab berteman, adab kepada orang tua dan guru, serta adab menjaga kebersihan dan kelestarian lingkungan madrasah dengan penuh kasih sayang.`
     });
-    notifySimpanSuccess("Contoh data Administrasi KBC berhasil dimuat dengan profil Anda!");
+    notifySimpanSuccess("Contoh data Administrasi KBC MI (Fase B / Kelas IV) berhasil dimuat dengan profil Anda!");
   };
 
   const handleFillSampleModul = () => {
@@ -236,23 +485,23 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
       schoolName: p.namaSekolah,
       schoolAddress: p.alamatSekolah,
       subject: "Akidah Akhlak",
-      level: "Fase E / Kelas X",
+      level: "Fase B / Kelas IV",
       year: "2026/2027",
       teacher: p.namaGuru,
       nipTeacher: p.nipGuru,
       cityDate: p.kotaTanggal,
       principal: p.namaKepsek,
       nipPrincipal: p.nipKepsek,
-      kodeTp: "TP.AA.ELE.10.01",
-      rumusanTp: "Peserta didik mampu menganalisis konsep tauhid dan Asmaul Husna secara mendalam, serta menginternalisasi nilai kasih sayang Allah Swt. dalam kehidupan sehari-hari dan kearifan lokal.",
+      kodeTp: "TP.AA.AKD.4.01",
+      rumusanTp: "Peserta didik MI mampu memahami makna Asmaul Husna (Al-Malik, Al-Aziz, Al-Quddus, As-Salam, Al-Mu'min) serta membiasakan perilaku santun, menjaga kebersihan, dan saling menyayangi di lingkungan madrasah.",
       elemenCp: "Akidah",
       learningModel: "Discovery Learning",
       sintakModel: "1. Stimulasi/Pemberian Rangsangan, 2. Identifikasi Masalah, 3. Pengumpulan Data, 4. Pengolahan Data, 5. Pembuktian, 6. Penarikan Kesimpulan",
-      jumlahPertemuan: "3",
+      jumlahPertemuan: "2",
       jpPerPertemuan: "2",
-      topikLokal: "Pelestarian Lingkungan & Budaya Kearifan Lokal Madrasah (Panca Cinta & PPRA)"
+      topikLokal: "Pembiasaan Jumat Bersih, Senyum-Salam-Sapa, & Cinta Lingkungan Madrasah Ibtidaiyah (Panca Cinta & PPRA)"
     });
-    notifySimpanSuccess("Contoh data Khusus Modul Ajar, LKPD & Rubrik KBC berhasil dimuat dengan profil Anda!");
+    notifySimpanSuccess("Contoh data Khusus Modul Ajar, LKPD & Rubrik KBC MI berhasil dimuat dengan profil Anda!");
   };
 
   const getActiveKopOverrides = (docKey: string) => {
@@ -732,13 +981,37 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
             </div>
 
             <div>
-              <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Mata Pelajaran</label>
-              <input
-                type="text"
+              <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+                <span>Mata Pelajaran</span>
+                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  Sinkron Kelola Mapel
+                </span>
+              </label>
+              <select
                 value={formData.subject}
-                onChange={(e) => setFormData({ ...formData, subject: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
-              />
+                onChange={(e) => handleSelectAdminMapel(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+              >
+                {uniqueMapelOptions.length === 0 ? (
+                  <option value={formData.subject}>{formData.subject}</option>
+                ) : (
+                  <>
+                    {!uniqueMapelOptions.some(
+                      (m) => m.namaMapel.trim().toLowerCase() === formData.subject.trim().toLowerCase()
+                    ) && (
+                      <option value={formData.subject}>{formData.subject}</option>
+                    )}
+                    {uniqueMapelOptions.map((m) => {
+                      const resolved = resolveAlokasiWaktu(m.namaMapel, formData.level, mapelList, jadwalList);
+                      return (
+                        <option key={m.id} value={m.namaMapel}>
+                          {m.namaMapel} ({resolved.jpPerMingguLabel})
+                        </option>
+                      );
+                    })}
+                  </>
+                )}
+              </select>
             </div>
 
             <div>
@@ -752,13 +1025,32 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
             </div>
 
             <div>
-              <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Fase / Kelas</label>
-              <input
-                type="text"
+              <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+                <span>Fase / Kelas</span>
+                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  Sinkron Kelola Kelas
+                </span>
+              </label>
+              <select
                 value={formData.level}
-                onChange={(e) => setFormData({ ...formData, level: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
-              />
+                onChange={(e) => handleSelectAdminKelas(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+              >
+                {kelasFaseOptions.length === 0 ? (
+                  <option value={formData.level}>{formData.level}</option>
+                ) : (
+                  <>
+                    {!kelasFaseOptions.some((k) => k.value === formData.level) && (
+                      <option value={formData.level}>{formData.level}</option>
+                    )}
+                    {kelasFaseOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.value}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </select>
             </div>
 
             <div>
@@ -772,7 +1064,12 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
             </div>
 
             <div>
-              <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Alokasi Waktu Total</label>
+              <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+                <span>Alokasi Waktu Total</span>
+                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  Auto ({activeMingguEfektif} mgg/thn)
+                </span>
+              </label>
               <input
                 type="text"
                 value={formData.totalJp}
@@ -782,13 +1079,23 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
             </div>
 
             <div>
-              <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">JP per Minggu</label>
-              <input
-                type="text"
+              <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+                <span>JP per Minggu</span>
+                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  Otomatis Mapel
+                </span>
+              </label>
+              <select
                 value={formData.jpPerMinggu}
-                onChange={(e) => setFormData({ ...formData, jpPerMinggu: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
-              />
+                onChange={(e) => handleChangeJpPerMinggu(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+              >
+                {jpPerMingguSelectOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -920,7 +1227,7 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
                   type="text"
                   value={formDataModul.kodeTp}
                   onChange={(e) => setFormDataModul({ ...formDataModul, kodeTp: e.target.value })}
-                  placeholder="misal: TP.IPA.KPS.7.01 / TP.AA.ELE.10.01"
+                  placeholder="misal: TP.AA.AKD.4.01 / TP.IPAS.B.4.01"
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-bold text-emerald-700 dark:text-emerald-400"
                 />
               </div>
@@ -978,12 +1285,12 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
               </div>
 
               <div>
-                <label className="font-bold text-slate-800 dark:text-slate-200 block mb-1">Alokasi JP Per Pertemuan</label>
+                <label className="font-bold text-slate-800 dark:text-slate-200 block mb-1">Alokasi JP Per Pertemuan (MI: 35 mnt/JP)</label>
                 <input
                   type="text"
                   value={formDataModul.jpPerPertemuan}
                   onChange={(e) => setFormDataModul({ ...formDataModul, jpPerPertemuan: e.target.value })}
-                  placeholder="misal: 2 JP (2 x 45 menit)"
+                  placeholder="misal: 2 (2 x 35 menit = 70 menit)"
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-bold"
                 />
               </div>
@@ -1003,13 +1310,13 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
 
               <div className="md:col-span-3">
                 <label className="font-bold text-slate-800 dark:text-slate-200 block mb-1">
-                  Topik / Konteks Lokal Relevan (Kearifan Lokal Kerinci / Isu Lingkungan / Budaya)
+                  Topik / Konteks Lokal Relevan (Kearifan Lokal / Pembiasaan Madrasah / Lingkungan)
                 </label>
                 <textarea
                   rows={2}
                   value={formDataModul.topikLokal}
                   onChange={(e) => setFormDataModul({ ...formDataModul, topikLokal: e.target.value })}
-                  placeholder="misal: Isu lingkungan Hutan TNKS Kerinci, Budaya Gotong Royong Adat Kerinci, Tradisi Mudik Kerinci..."
+                  placeholder="misal: Pembiasaan Jumat Bersih, Budaya Gotong Royong, Cinta Lingkungan & Kearifan Lokal Madrasah..."
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold leading-relaxed"
                 />
               </div>
@@ -1058,23 +1365,66 @@ Peserta didik mampu menerapkan adab islami terhadap orang tua, guru, sesama manu
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Mata Pelajaran</label>
-                <input
-                  type="text"
+                <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+                  <span>Mata Pelajaran</span>
+                  <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Sinkron Kelola Mapel
+                  </span>
+                </label>
+                <select
                   value={formDataModul.subject}
-                  onChange={(e) => setFormDataModul({ ...formDataModul, subject: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
-                />
+                  onChange={(e) => handleSelectModulMapel(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+                >
+                  {uniqueMapelOptions.length === 0 ? (
+                    <option value={formDataModul.subject}>{formDataModul.subject}</option>
+                  ) : (
+                    <>
+                      {!uniqueMapelOptions.some(
+                        (m) => m.namaMapel.trim().toLowerCase() === formDataModul.subject.trim().toLowerCase()
+                      ) && (
+                        <option value={formDataModul.subject}>{formDataModul.subject}</option>
+                      )}
+                      {uniqueMapelOptions.map((m) => {
+                        const resolved = resolveAlokasiWaktu(m.namaMapel, formDataModul.level, mapelList, jadwalList);
+                        return (
+                          <option key={m.id} value={m.namaMapel}>
+                            {m.namaMapel} ({resolved.jpPerMingguLabel})
+                          </option>
+                        );
+                      })}
+                    </>
+                  )}
+                </select>
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Fase / Kelas</label>
-                <input
-                  type="text"
+                <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between mb-1">
+                  <span>Fase / Kelas</span>
+                  <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Sinkron Kelola Kelas
+                  </span>
+                </label>
+                <select
                   value={formDataModul.level}
-                  onChange={(e) => setFormDataModul({ ...formDataModul, level: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold"
-                />
+                  onChange={(e) => handleSelectModulKelas(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+                >
+                  {kelasFaseOptions.length === 0 ? (
+                    <option value={formDataModul.level}>{formDataModul.level}</option>
+                  ) : (
+                    <>
+                      {!kelasFaseOptions.some((k) => k.value === formDataModul.level) && (
+                        <option value={formDataModul.level}>{formDataModul.level}</option>
+                      )}
+                      {kelasFaseOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.value}
+                        </option>
+                      ))}
+                    </>
+                  )}
+                </select>
               </div>
 
               <div>

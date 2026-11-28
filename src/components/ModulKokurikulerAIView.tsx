@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { 
   Sparkles, 
   Printer, 
@@ -18,7 +18,7 @@ import {
   Award,
   Check
 } from "lucide-react";
-import { Pengaturan } from "../types";
+import { Pengaturan, Kelas, Mapel } from "../types";
 import { notifySimpanSuccess, notifySimpanError, notifyUnduhSuccess } from "../lib/swal";
 import {
   extractSyncedProfile,
@@ -27,10 +27,13 @@ import {
   escapeHtml
 } from "../lib/docProfileSync";
 import { parseApiJsonResponse } from "../lib/apiClient";
+import { MI_STANDARD_MAPEL_PRESET } from "../lib/kurikulumSync";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface ModulKokurikulerAIViewProps {
   config: Pengaturan;
+  kelasList?: Kelas[];
+  mapelList?: Mapel[];
 }
 
 // 8 Dimensi Profil Lulusan
@@ -168,9 +171,24 @@ function convertTableBufferToHtml(buffer: string[]): string {
   return html;
 }
 
-export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({ config }) => {
+export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({
+  config,
+  kelasList = [],
+  mapelList = []
+}) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [modulMarkdown, setModulMarkdown] = useState<string>("");
+
+  const mapelOptions = useMemo(() => {
+    const names = new Set<string>();
+    mapelList.forEach((m) => {
+      if (m.namaMapel?.trim()) names.add(m.namaMapel.trim());
+    });
+    if (names.size === 0) {
+      MI_STANDARD_MAPEL_PRESET.forEach((p) => names.add(p.namaMapel));
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "id", { sensitivity: "base" }));
+  }, [mapelList]);
 
   const initialProfile = extractSyncedProfile(config);
   const [formData, setFormData] = useState({
@@ -183,17 +201,17 @@ export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({ 
     principal: initialProfile.namaKepsek,
     nipPrincipal: initialProfile.nipKepsek,
     cityDate: initialProfile.kotaTanggal,
-    grade: "Kelas VIII",
-    topic: "Peduli Lingkungan & Pengelolaan Sampah Organik Menjadi Kompos",
-    duration: "4 JP (4 x 40 Menit)",
-    location: "Lingkungan taman sekolah & Bank Sampah sekitar",
+    grade: "Kelas IV (Fase B - MI)",
+    topic: "Peduli Lingkungan Madrasah & Pemilahan Sampah Organik Menjadi Kompos",
+    duration: "4 JP (4 x 35 Menit)",
+    location: "Halaman & Taman Madrasah Ibtidaiyah serta Kebun Sekitar",
     dimensions: ["Penalaran Kritis", "Kolaborasi"],
-    subject1: "Ilmu Pengetahuan Alam (IPA)",
+    subject1: "IPAS",
     subject2: "Bahasa Indonesia",
     pedagogicalPractice: "Pembelajaran Berbasis Proyek (Project-Based Learning)",
-    learningEnvironment: "Memberi kesempatan siswa untuk mengeksplorasi secara nyata pemilahan jenis sampah di lingkungan sekolah dan mempraktikkan proses pembuatan kompos sederhana",
-    partnership: "Kolaborasi lintas mapel IPA (prinsip dekomposisi biologis & daur materi) dan Bahasa Indonesia (penyusunan teks laporan hasil observasi), serta pendampingan pengelola Bank Sampah",
-    digitalTools: "Canva untuk infografis kampanye peduli sampah, Google Spreadsheet untuk mencatat bobot harian sampah, dan video dokumentasi"
+    learningEnvironment: "Memberi kesempatan siswa MI untuk mengamati secara nyata pemilahan sampah daun dan organik di halaman madrasah serta mempraktikkan pembuatan kompos sederhana secara berkelompok",
+    partnership: "Kolaborasi lintas mapel IPAS (mengenal sampah organik-anorganik & manfaat kompos bagi tanaman) dan Bahasa Indonesia (menulis laporan pengamatan sederhana & poster ajakan), bersama komite madrasah",
+    digitalTools: "Poster digital/gambar sederhana kampanye madrasah bersih, tabel catatan pengamatan kelas, dan dokumentasi foto/video guru"
   });
 
   // Sinkronisasi otomatis ketika Pengaturan Profil & Kop Sekolah berubah
@@ -270,19 +288,19 @@ export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({ 
       principal: synced.namaKepsek,
       nipPrincipal: synced.nipKepsek,
       cityDate: synced.kotaTanggal,
-      grade: "Kelas VIII",
-      topic: "Peduli Lingkungan & Pengelolaan Sampah Organik Menjadi Kompos",
-      duration: "4 JP (4 x 40 Menit)",
-      location: "Lingkungan taman sekolah & Bank Sampah sekitar",
+      grade: "Kelas IV (Fase B - MI)",
+      topic: "Peduli Lingkungan Madrasah & Pemilahan Sampah Organik Menjadi Kompos",
+      duration: "4 JP (4 x 35 Menit)",
+      location: "Halaman & Taman Madrasah Ibtidaiyah serta Kebun Sekitar",
       dimensions: ["Penalaran Kritis", "Kolaborasi"],
-      subject1: "Ilmu Pengetahuan Alam (IPA)",
+      subject1: "IPAS",
       subject2: "Bahasa Indonesia",
       pedagogicalPractice: "Pembelajaran Berbasis Proyek (Project-Based Learning)",
-      learningEnvironment: "Memberi kesempatan siswa untuk mengeksplorasi secara nyata pemilahan jenis sampah di lingkungan sekolah dan mempraktikkan proses pembuatan kompos sederhana",
-      partnership: "Kolaborasi lintas mapel IPA (prinsip dekomposisi biologis & daur materi) dan Bahasa Indonesia (penyusunan teks laporan hasil observasi), serta pendampingan pengelola Bank Sampah",
-      digitalTools: "Canva untuk infografis kampanye peduli sampah, Google Spreadsheet untuk mencatat bobot harian sampah, dan video dokumentasi"
+      learningEnvironment: "Memberi kesempatan siswa MI untuk mengamati secara nyata pemilahan sampah daun dan organik di halaman madrasah serta mempraktikkan pembuatan kompos sederhana secara berkelompok",
+      partnership: "Kolaborasi lintas mapel IPAS (mengenal sampah organik-anorganik & manfaat kompos bagi tanaman) dan Bahasa Indonesia (menulis laporan pengamatan sederhana & poster ajakan), bersama komite madrasah",
+      digitalTools: "Poster digital/gambar sederhana kampanye madrasah bersih, tabel catatan pengamatan kelas, dan dokumentasi foto/video guru"
     });
-    notifySimpanSuccess("Contoh perencanaan Modul Kokurikuler berhasil dimuat dengan profil aktif!");
+    notifySimpanSuccess("Contoh perencanaan Modul Kokurikuler MI berhasil dimuat dengan profil aktif!");
   };
 
   const handleGenerateModul = async () => {
@@ -549,7 +567,7 @@ export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({ 
           </h2>
 
           <p className="text-slate-200 text-xs sm:text-sm md:text-base leading-relaxed">
-            Rancang perencanaan kegiatan kokurikuler komprehensif (SMP/SMA) berbasis <strong>Dimensi Profil Lulusan</strong>, <strong>kemitraan lintas 2 mata pelajaran</strong>, lingkungan belajar kontekstual, pemanfaatan digital, serta instrumen asesmen lengkap (catatan anekdotal & rubrik kinerja).
+            Rancang perencanaan kegiatan kokurikuler komprehensif (Madrasah Ibtidaiyah / Fase A, B, C) berbasis <strong>Dimensi Profil Lulusan</strong>, <strong>kemitraan lintas 2 mata pelajaran MI</strong>, lingkungan belajar kontekstual, pemanfaatan digital ramah anak, serta instrumen asesmen lengkap (catatan anekdotal & rubrik kinerja).
           </p>
 
           <div className="pt-2 flex flex-wrap items-center gap-3">
@@ -698,27 +716,33 @@ export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({ 
               onChange={(e) => setFormData({ ...formData, grade: e.target.value })}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none"
             >
-              <optgroup label="Jenjang MI / SD">
-                <option value="Kelas IV">Kelas IV (MI/SD)</option>
-                <option value="Kelas V">Kelas V (MI/SD)</option>
-                <option value="Kelas VI">Kelas VI (MI/SD)</option>
+              <optgroup label="Fase A — MI Kelas I & II">
+                <option value="Kelas I (Fase A - MI)">Kelas I (Fase A - MI)</option>
+                <option value="Kelas II (Fase A - MI)">Kelas II (Fase A - MI)</option>
               </optgroup>
-              <optgroup label="Jenjang MTs / SMP">
-                <option value="Kelas VII">Kelas VII (MTs/SMP)</option>
-                <option value="Kelas VIII">Kelas VIII (MTs/SMP)</option>
-                <option value="Kelas IX">Kelas IX (MTs/SMP)</option>
+              <optgroup label="Fase B — MI Kelas III & IV">
+                <option value="Kelas III (Fase B - MI)">Kelas III (Fase B - MI)</option>
+                <option value="Kelas IV (Fase B - MI)">Kelas IV (Fase B - MI)</option>
               </optgroup>
-              <optgroup label="Jenjang MA / SMA / SMK">
-                <option value="Kelas X">Kelas X (MA/SMA/SMK)</option>
-                <option value="Kelas XI">Kelas XI (MA/SMA/SMK)</option>
-                <option value="Kelas XII">Kelas XII (MA/SMA/SMK)</option>
+              <optgroup label="Fase C — MI Kelas V & VI">
+                <option value="Kelas V (Fase C - MI)">Kelas V (Fase C - MI)</option>
+                <option value="Kelas VI (Fase C - MI)">Kelas VI (Fase C - MI)</option>
               </optgroup>
+              {kelasList.length > 0 && (
+                <optgroup label="Kelas Terdaftar (Kelola Kelas)">
+                  {kelasList.map((k) => (
+                    <option key={k.id} value={`Kelas ${k.namaKelas}${k.tingkat ? ` (${k.tingkat})` : " (MI)"}`}>
+                      Kelas {k.namaKelas}{k.tingkat ? ` (${k.tingkat})` : ""}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
           <div>
             <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-              Alokasi Waktu
+              Alokasi Waktu (MI: 35 mnt/JP)
             </label>
             <input
               id="koku-duration"
@@ -726,7 +750,7 @@ export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({ 
               value={formData.duration}
               onChange={(e) => setFormData({ ...formData, duration: e.target.value })}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none"
-              placeholder="Contoh: 4 JP (4 x 40 Menit)"
+              placeholder="Contoh: 4 JP (4 x 35 Menit)"
             />
           </div>
 
@@ -809,30 +833,44 @@ export const ModulKokurikulerAIView: React.FC<ModulKokurikulerAIViewProps> = ({ 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs pt-2">
           <div>
             <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-              Mata Pelajaran 1 (Fokus Pokok)
+              Mata Pelajaran 1 (Fokus Pokok — Sinkron Mapel MI)
             </label>
-            <input
+            <select
               id="koku-subject-1"
-              type="text"
               value={formData.subject1}
               onChange={(e) => setFormData({ ...formData, subject1: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none"
-              placeholder="Contoh: IPA / Biologi"
-            />
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none cursor-pointer"
+            >
+              {!mapelOptions.some((m) => m.toLowerCase() === formData.subject1.toLowerCase()) && (
+                <option value={formData.subject1}>{formData.subject1}</option>
+              )}
+              {mapelOptions.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
             <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-              Mata Pelajaran 2 (Kemitraan Lintas Mapel)
+              Mata Pelajaran 2 (Kemitraan Lintas Mapel MI)
             </label>
-            <input
+            <select
               id="koku-subject-2"
-              type="text"
               value={formData.subject2}
               onChange={(e) => setFormData({ ...formData, subject2: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none"
-              placeholder="Contoh: Bahasa Indonesia / Matematika"
-            />
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none cursor-pointer"
+            >
+              {!mapelOptions.some((m) => m.toLowerCase() === formData.subject2.toLowerCase()) && (
+                <option value={formData.subject2}>{formData.subject2}</option>
+              )}
+              {mapelOptions.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

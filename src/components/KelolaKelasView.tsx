@@ -30,6 +30,7 @@ import {
   batchSaveDocuments,
   COLLECTIONS
 } from "../lib/firebase";
+import { MI_STANDARD_KELAS_PRESET } from "../lib/kurikulumSync";
 import {
   notifySimpanSuccess,
   notifySimpanError,
@@ -70,6 +71,7 @@ export const KelolaKelasView: React.FC<KelolaKelasViewProps> = ({
   const [keterangan, setKeterangan] = useState("");
   const [search, setSearch] = useState("");
   const [isSyncingLegacy, setIsSyncingLegacy] = useState(false);
+  const [isLoadingMiPreset, setIsLoadingMiPreset] = useState(false);
 
   // Edit Kelas Modal State
   const [editingKelas, setEditingKelas] = useState<Kelas | null>(null);
@@ -182,6 +184,42 @@ export const KelolaKelasView: React.FC<KelolaKelasViewProps> = ({
       notifySimpanError(err.message || "Gagal menyinkronkan kelas eksisting.");
     } finally {
       setIsSyncingLegacy(false);
+    }
+  };
+
+  const handleLoadMiKelasPreset = async () => {
+    if (isLoadingMiPreset) return;
+    const existingLower = new Set(
+      kelasList.map((k) => (k.namaKelas || "").trim().toLowerCase())
+    );
+    const missingPreset = MI_STANDARD_KELAS_PRESET.filter(
+      (p) => !existingLower.has(p.namaKelas.toLowerCase())
+    );
+
+    if (missingPreset.length === 0) {
+      notifySimpanSuccess("Semua kelas standar MI (I A s.d. VI A / Fase A, B, C) sudah terdaftar!");
+      return;
+    }
+
+    setIsLoadingMiPreset(true);
+    try {
+      const now = Date.now();
+      const newClasses: Kelas[] = missingPreset.map((p, idx) => ({
+        id: `k_mi_${now}_${idx}`,
+        namaKelas: p.namaKelas,
+        tingkat: p.tingkat,
+        waliKelas: config.Nama_Guru || "",
+        tahunAjaran: tahunAjaran.trim() || "2026/2027",
+        keterangan: p.keterangan
+      }));
+      await batchSaveDocuments(COLLECTIONS.KELAS, newClasses);
+      notifySimpanSuccess(
+        `${newClasses.length} kelas standar MI (Fase A, B, C) berhasil ditambahkan dan langsung tersinkron!`
+      );
+    } catch (err: any) {
+      notifySimpanError(err.message || "Gagal memuat kelas standar MI.");
+    } finally {
+      setIsLoadingMiPreset(false);
     }
   };
 
@@ -459,10 +497,21 @@ export const KelolaKelasView: React.FC<KelolaKelasViewProps> = ({
               Daftar kelas di sini tersinkron otomatis ke Kelola Siswa, Cetak Kartu QR, Jadwal, Absensi, Penilaian, Agenda, Bimbingan Wali, Dashboard &amp; Pusat Laporan.
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-700 dark:text-emerald-300 bg-teal-50 dark:bg-teal-950/60 border border-teal-200/80 dark:border-teal-800/70 px-3 py-1.5 rounded-xl shrink-0 self-start">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Tersinkron Otomatis</span>
-          </span>
+          <div className="flex flex-wrap items-center gap-2 self-start">
+            <button
+              type="button"
+              onClick={handleLoadMiKelasPreset}
+              disabled={isLoadingMiPreset}
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-950 bg-amber-400 hover:bg-amber-300 px-3 py-1.5 rounded-xl shrink-0 cursor-pointer transition-colors shadow-xs disabled:opacity-60"
+            >
+              <School className="w-3.5 h-3.5" />
+              <span>{isLoadingMiPreset ? "Memuat..." : "Muat Kelas MI (I–VI / Fase A–C)"}</span>
+            </button>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-700 dark:text-emerald-300 bg-teal-50 dark:bg-teal-950/60 border border-teal-200/80 dark:border-teal-800/70 px-3 py-1.5 rounded-xl shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Tersinkron Otomatis</span>
+            </span>
+          </div>
         </div>
 
         <form
@@ -475,7 +524,7 @@ export const KelolaKelasView: React.FC<KelolaKelasViewProps> = ({
             </label>
             <input
               type="text"
-              placeholder="Contoh: VII A / VI B"
+              placeholder="Contoh: I A / IV A / VI B"
               value={namaKelas}
               onChange={(e) => setNamaKelas(e.target.value)}
               className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 focus:ring-2 focus:ring-teal-500 outline-none font-semibold"
@@ -489,7 +538,7 @@ export const KelolaKelasView: React.FC<KelolaKelasViewProps> = ({
             </label>
             <input
               type="text"
-              placeholder="Contoh: Kelas VII / Fase D"
+              placeholder="Contoh: Kelas IV / Fase B"
               value={tingkat}
               onChange={(e) => setTingkat(e.target.value)}
               className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 focus:ring-2 focus:ring-teal-500 outline-none"
@@ -699,7 +748,7 @@ export const KelolaKelasView: React.FC<KelolaKelasViewProps> = ({
                     type="text"
                     value={editTingkat}
                     onChange={(e) => setEditTingkat(e.target.value)}
-                    placeholder="Contoh: Kelas VII"
+                    placeholder="Contoh: Kelas IV / Fase B"
                     className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:ring-2 focus:ring-teal-500"
                   />
                 </div>

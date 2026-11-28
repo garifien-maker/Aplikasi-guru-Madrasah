@@ -323,7 +323,7 @@ export const BimbinganWaliView: React.FC<BimbinganWaliViewProps> = ({
                 ) : (
                   <input
                     type="text"
-                    placeholder="Kelas (misal: VII A)"
+                    placeholder="Kelas (misal: IV A)"
                     value={newSiswaKelas}
                     onChange={(e) => setNewSiswaKelas(e.target.value)}
                     className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 outline-none"

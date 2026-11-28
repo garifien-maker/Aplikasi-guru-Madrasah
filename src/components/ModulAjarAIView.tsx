@@ -1,16 +1,33 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Wand2, Printer, Download, Sparkles, FileText, Loader2, AlertTriangle, BookOpen } from "lucide-react";
-import { ModulFormState, Pengaturan } from "../types";
+import { ModulFormState, Pengaturan, Kelas, Mapel, Siswa, Jadwal } from "../types";
 import { notifySimpanSuccess, notifySimpanError, notifyCetakSuccess, notifyUnduhSuccess, notifyUnduhError } from "../lib/swal";
 import { extractSyncedProfile, composeDocumentWithOfficialKop } from "../lib/docProfileSync";
 import { parseApiJsonResponse } from "../lib/apiClient";
+import {
+  buildKelasFaseOptions,
+  detectGradeNumber,
+  detectFaseLongLabelFromGrade,
+  resolveAlokasiWaktu,
+  MI_STANDARD_MAPEL_PRESET
+} from "../lib/kurikulumSync";
 import { ProfileSyncBanner } from "./ProfileSyncBanner";
 
 interface ModulAjarAIViewProps {
   config: Pengaturan;
+  kelasList?: Kelas[];
+  mapelList?: Mapel[];
+  siswaList?: Siswa[];
+  jadwalList?: Jadwal[];
 }
 
-export const ModulAjarAIView: React.FC<ModulAjarAIViewProps> = ({ config }) => {
+export const ModulAjarAIView: React.FC<ModulAjarAIViewProps> = ({
+  config,
+  kelasList = [],
+  mapelList = [],
+  siswaList = [],
+  jadwalList = []
+}) => {
   const initialProfile = extractSyncedProfile(config);
 
   const [form, setForm] = useState<ModulFormState>({
@@ -24,18 +41,34 @@ export const ModulAjarAIView: React.FC<ModulAjarAIViewProps> = ({ config }) => {
     nipKepsek: initialProfile.nipKepsek,
     kotaTanggal: initialProfile.kotaTanggal,
     tahunAjaran: "2026/2027",
-    jenjang: "SMP",
-    fase: "Fase D (Kelas 7-9)",
-    kelas: "VII",
-    waktu: "2 x 45 JP",
-    mataPelajaran: "Informatika",
-    topik: "Berpikir Komputasional dan Algoritma Dasar",
-    subTopik: "Pengenalan Flowchart dan Pseudocode",
+    jenjang: "MI",
+    fase: "Fase B (Kelas 3-4)",
+    kelas: "IV",
+    waktu: "2 x 35 Menit (2 JP)",
+    mataPelajaran: "IPAS",
+    topik: "Tumbuhan, Sumber Kehidupan di Bumi",
+    subTopik: "Bagian Tubuh Tumbuhan dan Proses Fotosintesis",
     jumlahPertemuan: "2",
     model: "Problem Based Learning (PBL)",
     tujuan: "",
-    karakteristik: "Siswa senang dengan tantangan logika visual dan kerja kelompok."
+    karakteristik: "Siswa MI aktif, antusias belajar melalui pengamatan benda konkret, permainan edukatif, dan diskusi kelompok."
   });
+
+  const kelasFaseOptions = useMemo(
+    () => buildKelasFaseOptions(kelasList, siswaList, jadwalList),
+    [kelasList, siswaList, jadwalList]
+  );
+
+  const mapelOptions = useMemo(() => {
+    const names = new Set<string>();
+    mapelList.forEach((m) => {
+      if (m.namaMapel?.trim()) names.add(m.namaMapel.trim());
+    });
+    if (names.size === 0) {
+      MI_STANDARD_MAPEL_PRESET.forEach((p) => names.add(p.namaMapel));
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "id", { sensitivity: "base" }));
+  }, [mapelList]);
 
   const [loading, setLoading] = useState(false);
   const [generatedHtml, setGeneratedHtml] = useState<string>("");
@@ -423,69 +456,90 @@ export const ModulAjarAIView: React.FC<ModulAjarAIViewProps> = ({ config }) => {
                   onChange={handleChange}
                   className="w-full px-3 py-2 text-xs font-semibold border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 outline-none"
                 >
-                  <option value="PAUD/TK">PAUD/TK</option>
-                  <option value="SD">SD</option>
-                  <option value="SMP">SMP</option>
-                  <option value="SMA">SMA</option>
-                  <option value="SMK">SMK</option>
+                  <option value="MI">Madrasah Ibtidaiyah (MI)</option>
+                  <option value="MI / SD">MI / SD</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Fase *</label>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Fase (MI) *</label>
                 <select
                   id="fase"
                   value={form.fase}
                   onChange={handleChange}
                   className="w-full px-3 py-2 text-xs font-semibold border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 outline-none"
                 >
-                  <option value="Fase Fondasi (PAUD)">Fase Fondasi</option>
-                  <option value="Fase A (Kelas 1-2)">Fase A (Kelas 1-2)</option>
-                  <option value="Fase B (Kelas 3-4)">Fase B (Kelas 3-4)</option>
-                  <option value="Fase C (Kelas 5-6)">Fase C (Kelas 5-6)</option>
-                  <option value="Fase D (Kelas 7-9)">Fase D (Kelas 7-9)</option>
-                  <option value="Fase E (Kelas 10)">Fase E (Kelas 10)</option>
-                  <option value="Fase F (Kelas 11-12)">Fase F (Kelas 11-12)</option>
+                  <option value="Fase A (Kelas 1-2)">Fase A (Kelas I–II)</option>
+                  <option value="Fase B (Kelas 3-4)">Fase B (Kelas III–IV)</option>
+                  <option value="Fase C (Kelas 5-6)">Fase C (Kelas V–VI)</option>
                 </select>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Kelas *</label>
-                <input
-                  type="text"
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Kelas (Sinkron) *</label>
+                <select
                   id="kelas"
                   value={form.kelas}
-                  onChange={handleChange}
-                  placeholder="VII"
-                  className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 outline-none"
-                />
+                  onChange={(e) => {
+                    const selectedKelas = e.target.value;
+                    const grade = detectGradeNumber(selectedKelas);
+                    const nextFase = detectFaseLongLabelFromGrade(grade);
+                    setForm((prev) => ({ ...prev, kelas: selectedKelas, fase: nextFase }));
+                  }}
+                  className="w-full px-3 py-2 text-xs font-semibold border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 outline-none cursor-pointer"
+                >
+                  {!kelasFaseOptions.some((o) => o.kelasName === form.kelas) && (
+                    <option value={form.kelas}>Kelas {form.kelas}</option>
+                  )}
+                  {kelasFaseOptions.map((opt) => (
+                    <option key={opt.value} value={opt.kelasName}>
+                      {opt.value}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Waktu Total *</label>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Waktu (35 mnt/JP) *</label>
                 <input
                   type="text"
                   id="waktu"
                   value={form.waktu}
                   onChange={handleChange}
-                  placeholder="2 x 45 JP"
+                  placeholder="2 x 35 Menit (2 JP)"
                   className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 outline-none"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Mata Pelajaran *</label>
-              <input
-                type="text"
+              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Mata Pelajaran (Sinkron) *</label>
+              <select
                 id="mataPelajaran"
                 value={form.mataPelajaran}
-                onChange={handleChange}
-                placeholder="Informatika"
-                className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 outline-none"
-              />
+                onChange={(e) => {
+                  const selectedMapel = e.target.value;
+                  const alokasi = resolveAlokasiWaktu(selectedMapel, form.kelas, mapelList, jadwalList, form.kelas);
+                  const jpPerPertemuan = Math.min(alokasi.jpPerMinggu, 3);
+                  setForm((prev) => ({
+                    ...prev,
+                    mataPelajaran: selectedMapel,
+                    waktu: `${jpPerPertemuan} x 35 Menit (${jpPerPertemuan} JP)`
+                  }));
+                }}
+                className="w-full px-3 py-2 text-xs font-semibold border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 outline-none cursor-pointer"
+              >
+                {!mapelOptions.some((m) => m.toLowerCase() === form.mataPelajaran.toLowerCase()) && (
+                  <option value={form.mataPelajaran}>{form.mataPelajaran}</option>
+                )}
+                {mapelOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

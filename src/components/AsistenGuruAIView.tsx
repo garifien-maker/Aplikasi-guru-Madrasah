@@ -33,10 +33,10 @@ export const AsistenGuruAIView: React.FC<AsistenGuruAIViewProps> = ({ config }) 
   }, [config.Nama_Guru, config.Nama_Sekolah]);
 
   const quickPrompts = [
-    "Buatkan 5 contoh soal HOTS pilihan ganda + kunci jawaban untuk siswa SMP.",
-    "Draft pesan WhatsApp santun ke orang tua murid tentang kehadiran siswa.",
-    "Beri 3 ide aktivitas pembelajaran berdiferensiasi yang seru di kelas.",
-    "Buatkan contoh kalimat catatan wali kelas untuk rapor yang memotivasi."
+    "Buatkan 5 contoh soal HOTS pilihan ganda + kunci jawaban untuk siswa MI Fase B (Kelas IV).",
+    "Draft pesan WhatsApp santun ke orang tua murid MI tentang kehadiran siswa.",
+    "Beri 3 ide aktivitas pembelajaran berdiferensiasi yang seru untuk siswa MI.",
+    "Buatkan contoh kalimat catatan wali kelas MI untuk rapor yang memotivasi."
   ];
 
   const cleanAiText = (str: string): string => {
