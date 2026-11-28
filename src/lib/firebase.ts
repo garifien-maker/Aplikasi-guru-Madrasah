@@ -11,7 +11,7 @@ import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
-  persistentMultipleTabManager,
+  persistentSingleTabManager,
   memoryLocalCache,
   collection,
   doc,
@@ -30,34 +30,85 @@ function cleanEnv(value: unknown): string {
   return value.trim().replace(/^["']|["']$/g, "");
 }
 
-const envApiKey = cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_API_KEY) || cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY);
-const envAuthDomain = cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_AUTH_DOMAIN) || cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
-const envProjectId = cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_PROJECT_ID) || cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
-const envStorageBucket = cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_STORAGE_BUCKET) || cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
-const envMessagingSenderId = cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_MESSAGING_SENDER_ID) || cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
-const envAppId = cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_APP_ID) || cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID);
-const envDatabaseId = cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_DATABASE_ID) || cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID);
+function normalizeDatabaseId(rawValue: string): string {
+  const cleaned = cleanEnv(rawValue);
+  if (!cleaned) return "";
+  const lower = cleaned.toLowerCase();
+  // Common Vercel configuration mistake: typing "default" without parentheses
+  if (lower === "default" || lower === "(default)" || lower === "null" || lower === "undefined") {
+    return "(default)";
+  }
+  return cleaned;
+}
 
-// Firebase Configuration dynamically resolved from Environment Variables
-const firebaseConfig = {
-  apiKey: envApiKey || firebaseConfigData.apiKey,
-  authDomain: envAuthDomain || firebaseConfigData.authDomain,
-  projectId: envProjectId || firebaseConfigData.projectId,
-  storageBucket: envStorageBucket || firebaseConfigData.storageBucket,
-  messagingSenderId: envMessagingSenderId || firebaseConfigData.messagingSenderId,
-  appId: envAppId || firebaseConfigData.appId
-};
-
-// Detect if user configured their own Firebase project (e.g. on Vercel) instead of the bundled AI Studio config
-const isCustomFirebaseProject = Boolean(
-  envProjectId && envProjectId !== firebaseConfigData.projectId
+const envApiKey =
+  cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_API_KEY) ||
+  cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY);
+const envAuthDomain =
+  cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_AUTH_DOMAIN) ||
+  cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const envProjectId =
+  cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_PROJECT_ID) ||
+  cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const envStorageBucket =
+  cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_STORAGE_BUCKET) ||
+  cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const envMessagingSenderId =
+  cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_MESSAGING_SENDER_ID) ||
+  cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+const envAppId =
+  cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_APP_ID) ||
+  cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID);
+const envDatabaseId = normalizeDatabaseId(
+  cleanEnv(import.meta.env.VITE_PENGATURAN_FIREBASE_DATABASE_ID) ||
+    cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID)
 );
+
+// Detect if user supplied any custom Firebase env vars (e.g. on Vercel)
+const hasAnyCustomEnv = Boolean(
+  envApiKey || envAuthDomain || envProjectId || envAppId || envStorageBucket || envMessagingSenderId
+);
+const isCustomFirebaseProject = Boolean(
+  hasAnyCustomEnv && (!envProjectId || envProjectId !== firebaseConfigData.projectId)
+);
+
+// Detect partial custom env configuration so two Firebase projects are NEVER silently mixed
+const missingCustomEnvVars: string[] = [];
+if (isCustomFirebaseProject) {
+  if (!envApiKey) missingCustomEnvVars.push("VITE_FIREBASE_API_KEY");
+  if (!envAuthDomain) missingCustomEnvVars.push("VITE_FIREBASE_AUTH_DOMAIN");
+  if (!envProjectId) missingCustomEnvVars.push("VITE_FIREBASE_PROJECT_ID");
+  if (!envAppId) missingCustomEnvVars.push("VITE_FIREBASE_APP_ID");
+}
+
+// Resolve Firebase Configuration without silently mixing Project A and Project B keys
+const firebaseConfig = isCustomFirebaseProject
+  ? {
+      apiKey: envApiKey,
+      authDomain: envAuthDomain,
+      projectId: envProjectId,
+      storageBucket: envStorageBucket,
+      messagingSenderId: envMessagingSenderId,
+      appId: envAppId
+    }
+  : {
+      apiKey: envApiKey || firebaseConfigData.apiKey,
+      authDomain: envAuthDomain || firebaseConfigData.authDomain,
+      projectId: envProjectId || firebaseConfigData.projectId,
+      storageBucket: envStorageBucket || firebaseConfigData.storageBucket,
+      messagingSenderId: envMessagingSenderId || firebaseConfigData.messagingSenderId,
+      appId: envAppId || firebaseConfigData.appId
+    };
 
 // Crucial fix: When using a custom Firebase project on Vercel without an explicit VITE_FIREBASE_DATABASE_ID,
 // default to "(default)" instead of falling back to the AI Studio database ID from another project.
 const dbId =
   envDatabaseId ||
-  (isCustomFirebaseProject ? "(default)" : firebaseConfigData.firestoreDatabaseId || "(default)");
+  (isCustomFirebaseProject
+    ? "(default)"
+    : normalizeDatabaseId(firebaseConfigData.firestoreDatabaseId || "(default)"));
+
+const isDefaultDatabase = !dbId || dbId === "(default)";
 
 // Initialize Firebase
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
@@ -109,11 +160,21 @@ export interface SnapshotMeta {
   exists?: boolean;
 }
 
+export interface FirestoreDiagnosticResult {
+  ok: boolean;
+  latencyMs: number;
+  projectId: string;
+  databaseId: string;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
 export function getFirebaseDebugInfo() {
   return {
-    projectId: firebaseConfig.projectId,
-    databaseId: dbId,
-    isCustomFirebaseProject
+    projectId: firebaseConfig.projectId || "(kosong)",
+    databaseId: dbId || "(default)",
+    isCustomFirebaseProject,
+    missingCustomEnvVars
   };
 }
 
@@ -146,9 +207,16 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Sync Error Pub/Sub so UI can inform user when Rules or Database ID block writes/reads
+// Sync Error Pub/Sub so UI can inform user when Rules, Env Vars, or Database ID block writes/reads
 const firestoreErrorListeners = new Set<(err: FirestoreSyncError | null) => void>();
-let currentFirestoreError: FirestoreSyncError | null = null;
+let currentFirestoreError: FirestoreSyncError | null =
+  missingCustomEnvVars.length > 0
+    ? {
+        code: "invalid-config",
+        path: "firebase-config",
+        message: `Konfigurasi Environment Variables Firebase di Vercel belum lengkap. Variabel yang belum terisi: ${missingCustomEnvVars.join(", ")}. Lengkapi di Vercel Settings -> Environment Variables lalu Redeploy.`
+      }
+    : null;
 
 function reportFirestoreError(err: FirestoreSyncError | null) {
   if (
@@ -162,6 +230,7 @@ function reportFirestoreError(err: FirestoreSyncError | null) {
 }
 
 export function clearFirestoreError() {
+  if (missingCustomEnvVars.length > 0) return;
   reportFirestoreError(null);
 }
 
@@ -183,7 +252,7 @@ function formatFriendlyFirestoreError(err: any, path: string): FirestoreSyncErro
     return {
       code: "permission-denied",
       path,
-      message: `Akses Cloud Firestore ditolak (Permission Denied) pada project "${firebaseConfig.projectId}". Pastikan Firestore Security Rules di Firebase Console mengizinkan akses untuk pengguna yang login pada path users/{userId}/{document=**}.`
+      message: `Akses Cloud Firestore ditolak (Permission Denied) pada project "${firebaseConfig.projectId}". Buka Firebase Console -> Firestore Database -> Rules, lalu publikasikan aturan yang mengizinkan akses pada path users/{userId}/{document=**} untuk pengguna yang sudah login.`
     };
   }
 
@@ -191,15 +260,28 @@ function formatFriendlyFirestoreError(err: any, path: string): FirestoreSyncErro
     return {
       code: "not-found",
       path,
-      message: `Database Firestore "${dbId}" tidak ditemukan di project "${firebaseConfig.projectId}". Pastikan variabel VITE_FIREBASE_DATABASE_ID di Vercel diisi "(default)" (sesuai nama database di Firebase Console).`
+      message: `Database Firestore "${dbId}" tidak ditemukan di project "${firebaseConfig.projectId}". Pastikan Anda sudah membuat Cloud Firestore Database di Firebase Console dan mengisi VITE_FIREBASE_DATABASE_ID dengan "(default)" (dengan tanda kurung).`
     };
   }
 
-  if (code === "unavailable" || rawMessage.includes("client is offline")) {
+  if (code === "resource-exhausted" || rawMessage.includes("Quota exceeded")) {
+    return {
+      code: "resource-exhausted",
+      path,
+      message: `Kuota harian gratis Firestore (Spark Plan) pada project "${firebaseConfig.projectId}" telah habis. Kuota akan direset otomatis besok atau dapat ditingkatkan di Firebase Console.`
+    };
+  }
+
+  if (
+    code === "unavailable" ||
+    code === "deadline-exceeded" ||
+    rawMessage.includes("client is offline") ||
+    rawMessage.includes("Backend didn't respond")
+  ) {
     return {
       code: "unavailable",
       path,
-      message: `Koneksi ke Cloud Firestore (${firebaseConfig.projectId} / ${dbId}) sedang terputus atau konfigurasi Firebase belum sesuai. Perubahan tersimpan sementara di browser dan akan disinkronkan saat tersambung.`
+      message: `Server Cloud Firestore (${firebaseConfig.projectId} / ${dbId}) tidak merespons. Periksa apakah: (1) Cloud Firestore sudah dibuat di Firebase Console (bukan Realtime Database), (2) VITE_FIREBASE_PROJECT_ID & VITE_FIREBASE_DATABASE_ID sesuai, dan (3) jaringan/Wi-Fi tidak memblokir firestore.googleapis.com.`
     };
   }
 
@@ -373,99 +455,54 @@ export function onAuthUserChanged(callback: (user: User | null) => void) {
   });
 }
 
-// Original Owner & Master Database Identifiers
-const PRIMARY_DATABASE_ID =
-  firebaseConfigData.firestoreDatabaseId ||
-  "ai-studio-aplikasiguruai-962ea492-3615-4bc9-9964-b191b29c1a68";
-const PRIMARY_APPLET_ID = "962ea492-3615-4bc9-9964-b191b29c1a68";
-
 /**
- * Detects whether the application is running in a remixed / cloned workspace environment.
+ * Kept for backward compatibility. Both AI Studio and Vercel now connect directly
+ * to their configured Firestore databases without silent localStorage hijacking.
  */
 export function isRemixInstance(): boolean {
-  if (typeof window !== "undefined") {
-    const currentHost = window.location.href || "";
-    if (currentHost.includes("ais-") && !currentHost.includes(PRIMARY_APPLET_ID)) {
-      return true;
-    }
-  }
-  const envAppletId = import.meta.env.VITE_APPLET_ID;
-  if (envAppletId && envAppletId !== PRIMARY_APPLET_ID) {
-    return true;
-  }
   return false;
-}
-
-/**
- * Returns true if this is a remixed instance that has NOT yet connected to its own separate Firebase project.
- * When true, all database mutations for ALL menus are isolated locally in the remixer's storage,
- * completely protecting the original author's database.
- */
-function isIsolatedRemix(): boolean {
-  return !isCustomFirebaseProject && isRemixInstance() && dbId === PRIMARY_DATABASE_ID;
 }
 
 export function checkDatabaseAuthorization(): { authorized: boolean; reason?: string } {
   return { authorized: true };
 }
 
-// Enable native fast WebChannel streaming on Vercel / top-level windows,
-// and only enable auto-detect long-polling inside iframes where proxies may strip streaming headers.
-const isInIframe = (() => {
-  if (typeof window === "undefined") return false;
+// Always enable experimentalAutoDetectLongPolling so users behind Indonesian school Wi-Fi,
+// corporate proxies, or mobile NAT firewalls automatically fall back cleanly instead of hanging 30s+.
+// Use persistentSingleTabManager({ forceOwnership: true }) to avoid multi-tab IndexedDB lease stalls
+// (4-15s startup hang after tab crashes or hard refreshes) while keeping instant offline cache.
+function createFirestoreInstance() {
+  const initWithSettings = (settings: Record<string, any>) => {
+    return isDefaultDatabase
+      ? initializeFirestore(app, settings)
+      : initializeFirestore(app, settings, dbId);
+  };
+
   try {
-    return window.self !== window.top;
-  } catch {
-    return true;
-  }
-})();
-
-const transportSettings = isInIframe ? { experimentalAutoDetectLongPolling: true } : {};
-
-// Initialize Firestore with persistent IndexedDB local cache for instant loads & zero data loss on reload
-let firestoreInstance;
-try {
-  firestoreInstance = initializeFirestore(
-    app,
-    {
-      ...transportSettings,
+    return initWithSettings({
+      experimentalAutoDetectLongPolling: true,
       localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager()
+        tabManager: persistentSingleTabManager({ forceOwnership: true })
       })
-    },
-    dbId
-  );
-} catch {
-  try {
-    firestoreInstance = initializeFirestore(
-      app,
-      {
-        ...transportSettings,
-        localCache: persistentLocalCache()
-      },
-      dbId
-    );
+    });
   } catch {
     try {
-      firestoreInstance = initializeFirestore(
-        app,
-        {
-          ...transportSettings,
-          localCache: memoryLocalCache()
-        },
-        dbId
-      );
+      return initWithSettings({
+        experimentalAutoDetectLongPolling: true,
+        localCache: memoryLocalCache()
+      });
     } catch {
-      firestoreInstance = getFirestore(app, dbId);
+      return isDefaultDatabase ? getFirestore(app) : getFirestore(app, dbId);
     }
   }
 }
 
-export const firestore = firestoreInstance;
+export const firestore = createFirestoreInstance();
 
-// Startup connectivity test to catch misconfigured database IDs or offline Firebase configs early
+// Startup connectivity test per Firebase integration best practices.
+// Checks reachability & database ID validity without throwing uncaught errors on strict user rules.
 async function testConnection() {
-  if (typeof window === "undefined" || isIsolatedRemix()) return;
+  if (typeof window === "undefined" || missingCustomEnvVars.length > 0) return;
   try {
     await getDocFromServer(doc(firestore, "test", "connection"));
   } catch (error: any) {
@@ -473,15 +510,87 @@ async function testConnection() {
     const message = String(error?.message || "");
     if (message.includes("the client is offline")) {
       console.error("Please check your Firebase configuration.");
-      reportFirestoreError(formatFriendlyFirestoreError(error, "test/connection"));
     } else if (code === "not-found" || message.includes("does not exist")) {
-      console.error(`Firestore database "${dbId}" does not exist in project "${firebaseConfig.projectId}".`);
+      console.error(
+        `Firestore database "${dbId}" does not exist in project "${firebaseConfig.projectId}".`
+      );
       reportFirestoreError(formatFriendlyFirestoreError(error, "test/connection"));
     }
-    // Note: permission-denied on test/connection is expected when user-scoped rules are active
+    // Note: permission-denied on test/connection is expected when owner-scoped rules are active
   }
 }
 testConnection();
+
+/**
+ * Active diagnostic probe for verifying real-time Cloud Firestore connectivity & rules.
+ */
+export async function runFirestoreDiagnostic(uid?: string): Promise<FirestoreDiagnosticResult> {
+  const startedAt = Date.now();
+  const base = {
+    projectId: firebaseConfig.projectId || "(kosong)",
+    databaseId: dbId || "(default)"
+  };
+
+  if (missingCustomEnvVars.length > 0) {
+    return {
+      ...base,
+      ok: false,
+      latencyMs: 0,
+      errorCode: "invalid-config",
+      errorMessage: `Variabel Vercel belum lengkap: ${missingCustomEnvVars.join(", ")}`
+    };
+  }
+
+  const targetUid = uid || auth.currentUser?.uid || getCurrentUserUid();
+  if (!targetUid) {
+    return {
+      ...base,
+      ok: false,
+      latencyMs: 0,
+      errorCode: "unauthenticated",
+      errorMessage: "Pengguna belum login ke Firebase Auth."
+    };
+  }
+
+  const probePath = `users/${targetUid}/${COLLECTIONS.PENGATURAN}/config`;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const timeoutErr: any = new Error(
+          `Timeout >8 detik saat menghubungi Cloud Firestore (${base.projectId} / ${base.databaseId}).`
+        );
+        timeoutErr.code = "deadline-exceeded";
+        reject(timeoutErr);
+      }, 8000);
+    });
+
+    await Promise.race([
+      getDocFromServer(doc(firestore, "users", targetUid, COLLECTIONS.PENGATURAN, "config")),
+      timeoutPromise
+    ]);
+
+    clearFirestoreError();
+    return {
+      ...base,
+      ok: true,
+      latencyMs: Date.now() - startedAt
+    };
+  } catch (err: any) {
+    const friendly = formatFriendlyFirestoreError(err, probePath);
+    reportFirestoreError(friendly);
+    return {
+      ...base,
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      errorCode: friendly.code,
+      errorMessage: friendly.message
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 // Collections references
 export const COLLECTIONS = {
@@ -496,31 +605,6 @@ export const COLLECTIONS = {
   BIMBINGAN_WALI: "bimbingan_wali",
   PENGATURAN: "pengaturan"
 };
-
-// Helpers for isolated local storage fallback when running in a remixed environment
-function getRemixStorage<T>(collectionName: string, uid?: string): T[] {
-  if (typeof window === "undefined") return [];
-  const targetUid = uid || getCurrentUserUid() || "default_user";
-  try {
-    const raw = localStorage.getItem(`edadmin_remix_db_${targetUid}_${collectionName}`);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function setRemixStorage<T>(collectionName: string, data: T[], uid?: string) {
-  if (typeof window === "undefined") return;
-  const targetUid = uid || getCurrentUserUid() || "default_user";
-  try {
-    localStorage.setItem(`edadmin_remix_db_${targetUid}_${collectionName}`, JSON.stringify(data));
-    window.dispatchEvent(
-      new CustomEvent(`edadmin_remix_db_update_${targetUid}_${collectionName}`, { detail: data })
-    );
-  } catch (e) {
-    console.error("Error writing remix database storage:", e);
-  }
-}
 
 // Real-time Sync Status Tracker (tracks in-flight writes, pending Firestore metadata writes, and initial snapshot sync)
 export type SyncStatus = "synced" | "syncing";
@@ -624,27 +708,6 @@ export function subscribeCollection<T>(
     return () => {};
   }
 
-  if (isIsolatedRemix()) {
-    callback(getRemixStorage<T>(collectionName, targetUid));
-    onMeta?.({ fromCache: false, hasPendingWrites: false });
-    const handleUpdate = (e: any) => {
-      if (e.detail) {
-        callback(e.detail as T[]);
-      } else {
-        callback(getRemixStorage<T>(collectionName, targetUid));
-      }
-    };
-    if (typeof window !== "undefined") {
-      window.addEventListener(`edadmin_remix_db_update_${targetUid}_${collectionName}`, handleUpdate);
-      return () =>
-        window.removeEventListener(
-          `edadmin_remix_db_update_${targetUid}_${collectionName}`,
-          handleUpdate
-        );
-    }
-    return () => {};
-  }
-
   const listenerKey = `${targetUid}:${collectionName}:${++snapshotListenerSeq}`;
   const path = `users/${targetUid}/${collectionName}`;
   let hasEmittedData = false;
@@ -708,24 +771,6 @@ export async function saveDocument(
   const path = `users/${targetUid}/${collectionName}/${id}`;
   beginWriteOperation();
   try {
-    if (isIsolatedRemix()) {
-      const current = getRemixStorage<any>(collectionName, targetUid);
-      const idx = current.findIndex((item) => item.id === id);
-      const updatedItem = sanitizeForFirestore({
-        ...(idx >= 0 ? current[idx] : {}),
-        ...data,
-        id,
-        updatedAt: Date.now()
-      });
-      if (idx >= 0) {
-        current[idx] = updatedItem;
-      } else {
-        current.push(updatedItem);
-      }
-      setRemixStorage(collectionName, current, targetUid);
-      return;
-    }
-
     const docRef = doc(firestore, "users", targetUid, collectionName, id);
     const payload = sanitizeForFirestore({
       ...data,
@@ -754,14 +799,6 @@ export async function deleteDocument(collectionName: string, id: string, uid?: s
   const path = `users/${targetUid}/${collectionName}/${id}`;
   beginWriteOperation();
   try {
-    // Always update local remix storage first so cached state clears immediately
-    if (isIsolatedRemix()) {
-      const current = getRemixStorage<any>(collectionName, targetUid);
-      const filtered = current.filter((item) => item.id !== id);
-      setRemixStorage(collectionName, filtered, targetUid);
-      return;
-    }
-
     const docRef = doc(firestore, "users", targetUid, collectionName, id);
     await deleteDoc(docRef);
     clearFirestoreError();
@@ -792,25 +829,6 @@ export async function batchSaveDocuments(
   const path = `users/${targetUid}/${collectionName}`;
   beginWriteOperation();
   try {
-    if (isIsolatedRemix()) {
-      const current = getRemixStorage<any>(collectionName, targetUid);
-      items.forEach((item) => {
-        const idx = current.findIndex((existing) => existing.id === item.id);
-        const updatedItem = sanitizeForFirestore({
-          ...(idx >= 0 ? current[idx] : {}),
-          ...item,
-          updatedAt: Date.now()
-        });
-        if (idx >= 0) {
-          current[idx] = updatedItem;
-        } else {
-          current.push(updatedItem);
-        }
-      });
-      setRemixStorage(collectionName, current, targetUid);
-      return;
-    }
-
     const CHUNK_SIZE = 400;
     const now = Date.now();
     for (let i = 0; i < items.length; i += CHUNK_SIZE) {
@@ -855,16 +873,6 @@ export async function savePengaturan(config: Pengaturan, uid?: string) {
   beginWriteOperation();
   try {
     const sanitized = sanitizeForFirestore(config);
-    if (isIsolatedRemix()) {
-      if (typeof window !== "undefined") {
-        localStorage.setItem(`edadmin_remix_db_pengaturan_${targetUid}`, JSON.stringify(sanitized));
-        window.dispatchEvent(
-          new CustomEvent(`edadmin_remix_db_update_pengaturan_${targetUid}`, { detail: sanitized })
-        );
-      }
-      return;
-    }
-
     const docRef = doc(firestore, "users", targetUid, COLLECTIONS.PENGATURAN, "config");
     await setDoc(docRef, { ...sanitized, updatedAt: Date.now(), userUid: targetUid }, { merge: true });
     clearFirestoreError();
@@ -893,31 +901,6 @@ export function subscribePengaturan(
 ) {
   const targetUid = uid || auth.currentUser?.uid || getCurrentUserUid();
   if (!targetUid) {
-    return () => {};
-  }
-
-  if (isIsolatedRemix()) {
-    if (typeof window !== "undefined") {
-      const cached =
-        localStorage.getItem(`edadmin_remix_db_pengaturan_${targetUid}`) ||
-        localStorage.getItem(`edadmin_pengaturan_isolated_${targetUid}`);
-      let exists = false;
-      if (cached) {
-        try {
-          callback(JSON.parse(cached));
-          exists = true;
-        } catch (e) {
-          console.warn("Could not parse isolated local pengaturan cache:", e);
-        }
-      }
-      onMeta?.({ fromCache: false, hasPendingWrites: false, exists });
-      const handleUpdate = (e: any) => {
-        if (e.detail) callback(e.detail);
-      };
-      window.addEventListener(`edadmin_remix_db_update_pengaturan_${targetUid}`, handleUpdate);
-      return () =>
-        window.removeEventListener(`edadmin_remix_db_update_pengaturan_${targetUid}`, handleUpdate);
-    }
     return () => {};
   }
 
@@ -997,16 +980,7 @@ export async function clearAllDatabaseCollections(uid?: string) {
       COLLECTIONS.BIMBINGAN_WALI
     ];
 
-    // 1. Always purge local storage fallback for all collections & dispatch update events
-    collectionsToClear.forEach((colName) => {
-      setRemixStorage(colName, [], targetUid);
-    });
-
-    if (isIsolatedRemix()) {
-      return;
-    }
-
-    // 2. Set isDatabaseCleared flag in user Firestore configuration
+    // 1. Set isDatabaseCleared flag in user Firestore configuration
     try {
       const configDocRef = doc(firestore, "users", targetUid, COLLECTIONS.PENGATURAN, "config");
       await setDoc(
@@ -1018,7 +992,7 @@ export async function clearAllDatabaseCollections(uid?: string) {
       console.warn(`Could not set isDatabaseCleared flag for users/${targetUid}:`, err);
     }
 
-    // 3. Clear all collections in Firestore under users/{targetUid}
+    // 2. Clear all collections in Firestore under users/{targetUid}
     for (const colName of collectionsToClear) {
       try {
         const colRef = collection(firestore, "users", targetUid, colName);

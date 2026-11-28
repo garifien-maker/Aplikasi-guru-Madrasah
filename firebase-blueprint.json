@@ -1,131 +1,212 @@
 {
   "entities": {
-    "data_siswa": {
-      "title": "Data Siswa",
-      "description": "Master Data Siswa",
-      "type": "object",
-      "properties": {
-        "NISN": { "type": "string" },
-        "nama": { "type": "string" },
-        "kelas": { "type": "string" }
-      },
-      "required": ["NISN", "nama", "kelas"]
-    },
     "kelas": {
       "title": "Master Kelas",
       "description": "Daftar Kelas / Rombongan Belajar yang tersinkron ke seluruh modul",
       "type": "object",
       "properties": {
-        "namaKelas": { "type": "string" },
-        "tingkat": { "type": "string" },
-        "waliKelas": { "type": "string" },
-        "tahunAjaran": { "type": "string" },
-        "keterangan": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "namaKelas": { "type": "string", "maxLength": 120 },
+        "tingkat": { "type": "string", "maxLength": 120 },
+        "waliKelas": { "type": "string", "maxLength": 150 },
+        "tahunAjaran": { "type": "string", "maxLength": 40 },
+        "keterangan": { "type": "string", "maxLength": 300 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       },
       "required": ["namaKelas"]
+    },
+    "data_siswa": {
+      "title": "Data Siswa",
+      "description": "Master Data Siswa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nisn": { "type": "string", "maxLength": 64 },
+        "nama": { "type": "string", "maxLength": 200 },
+        "kelas": { "type": "string", "maxLength": 120 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["nisn", "nama", "kelas"]
     },
     "mapel": {
       "title": "Mata Pelajaran",
       "description": "Master Mata Pelajaran",
       "type": "object",
       "properties": {
-        "namaMapel": { "type": "string" },
-        "semester": { "type": "string" },
-        "tahunAjaran": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "namaMapel": { "type": "string", "maxLength": 150 },
+        "semester": { "type": "string", "maxLength": 40 },
+        "tahunAjaran": { "type": "string", "maxLength": 40 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       },
       "required": ["namaMapel"]
     },
     "jadwal": {
       "title": "Jadwal Mengajar",
+      "description": "Jadwal Tatap Muka Guru per Kelas dan Mapel",
       "type": "object",
       "properties": {
-        "hari": { "type": "string" },
-        "jam": { "type": "string" },
-        "kelas": { "type": "string" },
-        "mapel": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "hari": { "type": "string", "maxLength": 40 },
+        "jam": { "type": "string", "maxLength": 60 },
+        "kelas": { "type": "string", "maxLength": 120 },
+        "mapel": { "type": "string", "maxLength": 150 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       }
     },
     "log_absensi": {
       "title": "Log Absensi",
+      "description": "Catatan Kehadiran Harian Siswa",
       "type": "object",
       "properties": {
-        "tanggal": { "type": "string" },
-        "kelas": { "type": "string" },
-        "mapel": { "type": "string" },
-        "idSiswa": { "type": "string" },
-        "namaSiswa": { "type": "string" },
-        "status": { "type": "string" },
-        "bulan": { "type": "string" },
-        "tahun": { "type": "string" },
-        "namaGuru": { "type": "string" }
+        "id": { "type": "string", "maxLength": 256 },
+        "waktu": { "type": "string", "maxLength": 40 },
+        "tanggal": { "type": "string", "maxLength": 40 },
+        "kelas": { "type": "string", "maxLength": 120 },
+        "mapel": { "type": "string", "maxLength": 150 },
+        "idSiswa": { "type": "string", "maxLength": 128 },
+        "namaSiswa": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "maxLength": 30 },
+        "bulan": { "type": "string", "maxLength": 30 },
+        "tahun": { "type": "string", "maxLength": 20 },
+        "namaGuru": { "type": "string", "maxLength": 150 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       }
     },
     "data_nilai": {
       "title": "Data Nilai",
+      "description": "Data Nilai Akademik Siswa",
       "type": "object",
       "properties": {
-        "waktu": { "type": "string" },
-        "jenis": { "type": "string" },
-        "mapel": { "type": "string" },
-        "kelas": { "type": "string" },
-        "idSiswa": { "type": "string" },
-        "namaSiswa": { "type": "string" },
+        "id": { "type": "string", "maxLength": 256 },
+        "waktu": { "type": "string", "maxLength": 40 },
+        "jenis": { "type": "string", "maxLength": 80 },
+        "mapel": { "type": "string", "maxLength": 150 },
+        "kelas": { "type": "string", "maxLength": 120 },
+        "idSiswa": { "type": "string", "maxLength": 128 },
+        "namaSiswa": { "type": "string", "maxLength": 200 },
         "nilai": { "type": "number" },
-        "namaGuru": { "type": "string" }
+        "namaGuru": { "type": "string", "maxLength": 150 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       }
     },
     "jurnal_agenda": {
       "title": "Jurnal Agenda Mengajar",
+      "description": "Jurnal Kegiatan Belajar Mengajar Harian",
       "type": "object",
       "properties": {
-        "tanggal": { "type": "string" },
-        "jam": { "type": "string" },
-        "kelas": { "type": "string" },
-        "mapel": { "type": "string" },
-        "materi": { "type": "string" },
-        "status": { "type": "string" },
-        "absenSiswa": { "type": "string" },
-        "ket": { "type": "string" },
-        "namaGuru": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "tanggal": { "type": "string", "maxLength": 40 },
+        "jam": { "type": "string", "maxLength": 60 },
+        "kelas": { "type": "string", "maxLength": 120 },
+        "mapel": { "type": "string", "maxLength": 150 },
+        "materi": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "maxLength": 60 },
+        "absenSiswa": { "type": "string", "maxLength": 500 },
+        "ket": { "type": "string", "maxLength": 1000 },
+        "namaGuru": { "type": "string", "maxLength": 150 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       }
     },
     "bimbingan_wali": {
       "title": "Catatan Bimbingan Wali",
+      "description": "Catatan Bimbingan dan Konseling Wali Kelas",
       "type": "object",
       "properties": {
-        "tanggal": { "type": "string" },
-        "namaSiswa": { "type": "string" },
-        "kelas": { "type": "string" },
-        "jenis": { "type": "string" },
-        "kasus": { "type": "string" },
-        "tindakLanjut": { "type": "string" },
-        "guruWali": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "tanggal": { "type": "string", "maxLength": 40 },
+        "namaSiswa": { "type": "string", "maxLength": 200 },
+        "kelas": { "type": "string", "maxLength": 120 },
+        "jenis": { "type": "string", "maxLength": 80 },
+        "kasus": { "type": "string", "maxLength": 2000 },
+        "tindakLanjut": { "type": "string", "maxLength": 2000 },
+        "guruWali": { "type": "string", "maxLength": 150 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       }
     },
     "siswa_bimbingan": {
       "title": "Daftar Siswa Bimbingan",
+      "description": "Daftar Siswa Perwalian",
       "type": "object",
       "properties": {
-        "namaSiswa": { "type": "string" },
-        "kelas": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "namaSiswa": { "type": "string", "maxLength": 200 },
+        "kelas": { "type": "string", "maxLength": 120 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       }
     },
     "pengaturan": {
       "title": "Pengaturan Aplikasi",
+      "description": "Profil Guru, Instansi Kemenag, Sekolah & Kop Surat",
       "type": "object",
       "properties": {
-        "Nama_Guru": { "type": "string" },
-        "NIP_Guru": { "type": "string" },
-        "Pemerintah": { "type": "string" },
-        "Instansi_Kemenag": { "type": "string" },
-        "Nama_Sekolah": { "type": "string" },
-        "Alamat_Sekolah": { "type": "string" },
-        "Nama_Kepsek": { "type": "string" },
-        "NIP_Kepsek": { "type": "string" },
-        "Tempat_Tanda_Tangan": { "type": "string" },
-        "Logo_Kiri": { "type": "string" },
-        "Logo_Kanan": { "type": "string" }
+        "Nama_Guru": { "type": "string", "maxLength": 200 },
+        "NIP_Guru": { "type": "string", "maxLength": 100 },
+        "Pemerintah": { "type": "string", "maxLength": 250 },
+        "Instansi_Kemenag": { "type": "string", "maxLength": 250 },
+        "Nama_Sekolah": { "type": "string", "maxLength": 250 },
+        "Alamat_Sekolah": { "type": "string", "maxLength": 500 },
+        "Nama_Kepsek": { "type": "string", "maxLength": 200 },
+        "NIP_Kepsek": { "type": "string", "maxLength": 100 },
+        "Tempat_Tanda_Tangan": { "type": "string", "maxLength": 150 },
+        "Logo_Kiri": { "type": "string", "maxLength": 600000 },
+        "Logo_Kanan": { "type": "string", "maxLength": 600000 },
+        "isDatabaseCleared": { "type": "boolean" },
+        "hasSeededInitialData": { "type": "boolean" },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
       }
+    }
+  },
+  "firestore": {
+    "/users/{userId}/kelas/{docId}": {
+      "schema": { "$ref": "#/entities/kelas" },
+      "description": "Master daftar kelas/rombel milik guru"
+    },
+    "/users/{userId}/data_siswa/{docId}": {
+      "schema": { "$ref": "#/entities/data_siswa" },
+      "description": "Master data siswa milik guru"
+    },
+    "/users/{userId}/mapel/{docId}": {
+      "schema": { "$ref": "#/entities/mapel" },
+      "description": "Master mata pelajaran milik guru"
+    },
+    "/users/{userId}/jadwal/{docId}": {
+      "schema": { "$ref": "#/entities/jadwal" },
+      "description": "Jadwal mengajar milik guru"
+    },
+    "/users/{userId}/log_absensi/{docId}": {
+      "schema": { "$ref": "#/entities/log_absensi" },
+      "description": "Log absensi harian siswa"
+    },
+    "/users/{userId}/data_nilai/{docId}": {
+      "schema": { "$ref": "#/entities/data_nilai" },
+      "description": "Data nilai siswa"
+    },
+    "/users/{userId}/jurnal_agenda/{docId}": {
+      "schema": { "$ref": "#/entities/jurnal_agenda" },
+      "description": "Jurnal agenda mengajar"
+    },
+    "/users/{userId}/siswa_bimbingan/{docId}": {
+      "schema": { "$ref": "#/entities/siswa_bimbingan" },
+      "description": "Daftar siswa bimbingan wali kelas"
+    },
+    "/users/{userId}/bimbingan_wali/{docId}": {
+      "schema": { "$ref": "#/entities/bimbingan_wali" },
+      "description": "Catatan bimbingan guru wali"
+    },
+    "/users/{userId}/pengaturan/{docId}": {
+      "schema": { "$ref": "#/entities/pengaturan" },
+      "description": "Pengaturan profil guru, madrasah & kop surat"
     }
   }
 }

@@ -1,9 +1,53 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Global default-deny safety net
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserId(userId) {
+      return userId is string && userId.size() > 0 && userId.size() <= 128;
+    }
+
+    function isValidDocId(docId) {
+      return docId is string && docId.size() > 0 && docId.size() <= 256;
+    }
+
+    function hasValidOwnerField(userId) {
+      return !('userUid' in request.resource.data) || request.resource.data.userUid == userId;
+    }
+
+    function isValidManagedCollection(colName) {
+      return colName in [
+        'kelas',
+        'data_siswa',
+        'mapel',
+        'jadwal',
+        'log_absensi',
+        'data_nilai',
+        'jurnal_agenda',
+        'siswa_bimbingan',
+        'bimbingan_wali',
+        'pengaturan'
+      ];
+    }
+
+    // All teacher data is strictly isolated per authenticated Google UID under /users/{userId}/{colName}/{docId}
+    match /users/{userId}/{colName}/{docId} {
+      allow get: if isValidUserId(userId) && isValidDocId(docId) && isValidManagedCollection(colName) && isOwner(userId);
+      allow list: if isValidUserId(userId) && isValidManagedCollection(colName) && isOwner(userId);
+      allow create, update: if isValidUserId(userId) && isValidDocId(docId) && isValidManagedCollection(colName) && isOwner(userId) && hasValidOwnerField(userId);
+      allow delete: if isValidUserId(userId) && isValidDocId(docId) && isValidManagedCollection(colName) && isOwner(userId);
     }
   }
 }
-

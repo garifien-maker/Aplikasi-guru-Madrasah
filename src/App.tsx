@@ -21,7 +21,8 @@ import {
   FileQuestion,
   Compass,
   AlertTriangle,
-  RefreshCw
+  RefreshCw,
+  Activity
 } from "lucide-react";
 import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
@@ -55,6 +56,9 @@ import {
   subscribeSyncStatus,
   subscribeFirestoreError,
   clearFirestoreError,
+  runFirestoreDiagnostic,
+  getFirebaseDebugInfo,
+  FirestoreDiagnosticResult,
   FirestoreSyncError,
   SyncStatus,
   batchSaveDocuments, 
@@ -131,6 +135,9 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("syncing");
   const [firestoreError, setFirestoreError] = useState<FirestoreSyncError | null>(null);
   const [reconnectTick, setReconnectTick] = useState(0);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [diagnosticResult, setDiagnosticResult] = useState<FirestoreDiagnosticResult | null>(null);
+  const firebaseDebugInfo = getFirebaseDebugInfo();
 
   // Track which UIDs have already passed the server-verified initial seeding check
   const seedCheckedUidsRef = useRef<Set<string>>(new Set());
@@ -175,9 +182,19 @@ export default function App() {
   const [config, setConfig] = useState<Pengaturan>(DEFAULT_CONFIG);
 
   // Wait for Firebase Auth to restore the real Google session BEFORE attaching any Firestore listeners.
-  // This prevents PERMISSION_DENIED races on page refresh when Firestore rules require request.auth.
+  // Includes a 6-second watchdog so an unreachable authDomain never traps the user on the splash screen.
   useEffect(() => {
+    let authResolved = false;
+    const authWatchdog = setTimeout(() => {
+      if (!authResolved) {
+        authResolved = true;
+        setIsAuthReady(true);
+      }
+    }, 6000);
+
     const unsub = onAuthUserChanged((user) => {
+      authResolved = true;
+      clearTimeout(authWatchdog);
       if (user) {
         setCurrentUid(user.uid);
         setIsAuthenticated(true);
@@ -188,7 +205,11 @@ export default function App() {
       }
       setIsAuthReady(true);
     });
-    return () => unsub();
+
+    return () => {
+      clearTimeout(authWatchdog);
+      unsub();
+    };
   }, []);
 
   // Subscribe to Firebase real-time collections ONLY after Firebase Auth is ready and authenticated
@@ -196,7 +217,29 @@ export default function App() {
     if (!isAuthReady || !isAuthenticated || !currentUid) return;
 
     let cancelled = false;
+    let hasServerResponse = false;
     setIsConnected(false);
+    setDiagnosticResult(null);
+
+    // 10-second server-sync watchdog: if Firestore never delivers a real server snapshot
+    // (e.g., Realtime DB created instead of Cloud Firestore, wrong DB ID, or blocked network),
+    // automatically run a diagnostic probe so the exact root cause surfaces immediately.
+    const syncWatchdog = setTimeout(() => {
+      if (!cancelled && !hasServerResponse) {
+        void runFirestoreDiagnostic(currentUid).then((res) => {
+          if (!cancelled) {
+            setDiagnosticResult(res);
+          }
+        });
+      }
+    }, 10000);
+
+    const markServerResponded = () => {
+      if (!hasServerResponse) {
+        hasServerResponse = true;
+        clearTimeout(syncWatchdog);
+      }
+    };
 
     // Pre-hydrate cached config for instant profile display while Firestore syncs
     try {
@@ -357,6 +400,7 @@ export default function App() {
         currentUid,
         (meta) => {
           if (!meta.fromCache) {
+            markServerResponded();
             serverReady.kelas = true;
             void maybeSeedInitialData();
           }
@@ -376,6 +420,7 @@ export default function App() {
         currentUid,
         (meta) => {
           if (!meta.fromCache) {
+            markServerResponded();
             serverReady.siswa = true;
             void maybeSeedInitialData();
           }
@@ -395,6 +440,7 @@ export default function App() {
         currentUid,
         (meta) => {
           if (!meta.fromCache) {
+            markServerResponded();
             serverReady.mapel = true;
             void maybeSeedInitialData();
           }
@@ -413,6 +459,7 @@ export default function App() {
         currentUid,
         (meta) => {
           if (!meta.fromCache) {
+            markServerResponded();
             serverReady.jadwal = true;
             void maybeSeedInitialData();
           }
@@ -487,6 +534,7 @@ export default function App() {
         currentUid,
         (meta) => {
           if (!meta.fromCache) {
+            markServerResponded();
             serverReady.pengaturan = true;
             pengaturanExistsOnServer = Boolean(meta.exists);
             void maybeSeedInitialData();
@@ -497,6 +545,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      clearTimeout(syncWatchdog);
       unsubs.forEach((unsub) => unsub());
     };
   }, [isAuthReady, isAuthenticated, currentUid, reconnectTick]);
@@ -603,13 +652,47 @@ export default function App() {
           >
             <div className="flex items-start gap-2 min-w-0 flex-1">
               <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-              <span className="font-medium leading-relaxed">{firestoreError.message}</span>
+              <div className="min-w-0 space-y-1">
+                <p className="font-medium leading-relaxed">{firestoreError.message}</p>
+                <p className="text-[11px] font-mono text-red-700/80 dark:text-red-300/80">
+                  Project: {firebaseDebugInfo.projectId} &bull; DB: {firebaseDebugInfo.databaseId}
+                  {diagnosticResult && (
+                    <>
+                      {" "}
+                      &bull; {diagnosticResult.ok
+                        ? `Terhubung (${diagnosticResult.latencyMs} ms)`
+                        : `Kode: ${diagnosticResult.errorCode || firestoreError.code} (${diagnosticResult.latencyMs} ms)`}
+                    </>
+                  )}
+                </p>
+              </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                disabled={isTestingConnection}
+                onClick={async () => {
+                  setIsTestingConnection(true);
+                  try {
+                    const res = await runFirestoreDiagnostic(currentUid);
+                    setDiagnosticResult(res);
+                    if (res.ok) {
+                      setReconnectTick((t) => t + 1);
+                    }
+                  } finally {
+                    setIsTestingConnection(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-red-900/50 hover:bg-red-100 dark:hover:bg-red-900 text-red-700 dark:text-red-200 border border-red-300 dark:border-red-700 font-bold text-[11px] cursor-pointer transition-colors disabled:opacity-60"
+              >
+                <Activity className={`w-3 h-3 ${isTestingConnection ? "animate-pulse" : ""}`} />
+                <span>{isTestingConnection ? "Menguji..." : "Tes Koneksi"}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   clearFirestoreError();
+                  setDiagnosticResult(null);
                   setReconnectTick((t) => t + 1);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
@@ -619,7 +702,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => clearFirestoreError()}
+                onClick={() => {
+                  clearFirestoreError();
+                  setDiagnosticResult(null);
+                }}
                 className="p-1 rounded-lg text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60 cursor-pointer"
                 aria-label="Tutup peringatan"
               >
