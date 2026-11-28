@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { 
   PieChart, 
   GraduationCap, 
@@ -19,7 +19,9 @@ import {
   X,
   SlidersHorizontal,
   FileQuestion,
-  Compass
+  Compass,
+  AlertTriangle,
+  RefreshCw
 } from "lucide-react";
 import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
@@ -50,12 +52,14 @@ import {
   subscribeCollection, 
   subscribePengaturan, 
   subscribeSyncStatus,
+  subscribeFirestoreError,
+  clearFirestoreError,
+  FirestoreSyncError,
   SyncStatus,
   batchSaveDocuments, 
   savePengaturan,
   logOut,
   onAuthUserChanged,
-  getCurrentUserUid,
   COLLECTIONS 
 } from "./lib/firebase";
 
@@ -112,10 +116,9 @@ const LAPORAN_ITEMS = [
 ];
 
 export default function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem("edadmin_auth_token"));
-  });
-  const [currentUid, setCurrentUid] = useState<string>(() => getCurrentUserUid());
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [currentUid, setCurrentUid] = useState<string>("");
   const [activeTab, setActiveTab] = useState("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeCategorySheet, setActiveCategorySheet] = useState<"akademik" | "ai" | "laporan" | null>(null);
@@ -124,13 +127,24 @@ export default function App() {
   });
   const [isConnected, setIsConnected] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("syncing");
+  const [firestoreError, setFirestoreError] = useState<FirestoreSyncError | null>(null);
+  const [reconnectTick, setReconnectTick] = useState(0);
 
-  // Subscribe to real-time Firestore sync status (Synced vs Syncing...)
+  // Track which UIDs have already passed the server-verified initial seeding check
+  const seedCheckedUidsRef = useRef<Set<string>>(new Set());
+
+  // Subscribe to real-time Firestore sync status (Synced vs Syncing...) & errors
   useEffect(() => {
-    const unsub = subscribeSyncStatus((status) => {
+    const unsubStatus = subscribeSyncStatus((status) => {
       setSyncStatus(status);
     });
-    return () => unsub();
+    const unsubError = subscribeFirestoreError((err) => {
+      setFirestoreError(err);
+    });
+    return () => {
+      unsubStatus();
+      unsubError();
+    };
   }, []);
 
   // Sync dark class on documentElement and body for Tailwind CSS theme switching
@@ -157,153 +171,308 @@ export default function App() {
   const [bimbinganList, setBimbinganList] = useState<BimbinganWali[]>([]);
   const [config, setConfig] = useState<Pengaturan>(DEFAULT_CONFIG);
 
-  // Listen to Firebase Auth state changes
+  // Wait for Firebase Auth to restore the real Google session BEFORE attaching any Firestore listeners.
+  // This prevents PERMISSION_DENIED races on page refresh when Firestore rules require request.auth.
   useEffect(() => {
     const unsub = onAuthUserChanged((user) => {
       if (user) {
         setCurrentUid(user.uid);
         setIsAuthenticated(true);
       } else {
-        const storedUid = getCurrentUserUid();
-        setCurrentUid(storedUid);
-        if (!localStorage.getItem("edadmin_auth_token")) {
-          setIsAuthenticated(false);
-        }
+        setCurrentUid("");
+        setIsAuthenticated(false);
+        setIsConnected(false);
       }
+      setIsAuthReady(true);
     });
     return () => unsub();
   }, []);
 
-  // Subscribe to Firebase real-time collections for the active Google account UID
+  // Subscribe to Firebase real-time collections ONLY after Firebase Auth is ready and authenticated
   useEffect(() => {
-    if (!isAuthenticated || !currentUid) return;
+    if (!isAuthReady || !isAuthenticated || !currentUid) return;
 
-    // Reset current lists while switching / fetching user database
-    setSiswaList([]);
-    setMapelList([]);
-    setJadwalList([]);
-    setAbsensiList([]);
-    setNilaiList([]);
-    setAgendaList([]);
-    setSiswaBimbinganList([]);
-    setBimbinganList([]);
+    let cancelled = false;
+    setIsConnected(false);
 
-    let unsubs: Array<() => void> = [];
-
-    unsubs.push(subscribeCollection<Siswa>(COLLECTIONS.SISWA, (data) => {
-      setSiswaList(data);
-      setIsConnected(true);
-    }, currentUid));
-
-    unsubs.push(subscribeCollection<Mapel>(COLLECTIONS.MAPEL, (data) => {
-      setMapelList(data);
-    }, currentUid));
-
-    unsubs.push(subscribeCollection<Jadwal>(COLLECTIONS.JADWAL, (data) => {
-      setJadwalList(data);
-    }, currentUid));
-
-    unsubs.push(subscribeCollection<LogAbsensi>(COLLECTIONS.LOG_ABSENSI, (data) => {
-      setAbsensiList(data);
-    }, currentUid));
-
-    unsubs.push(subscribeCollection<DataNilai>(COLLECTIONS.DATA_NILAI, (data) => {
-      setNilaiList(data);
-    }, currentUid));
-
-    unsubs.push(subscribeCollection<JurnalAgenda>(COLLECTIONS.JURNAL_AGENDA, (data) => {
-      setAgendaList(data);
-    }, currentUid));
-
-    unsubs.push(subscribeCollection<SiswaBimbingan>(COLLECTIONS.SISWA_BIMBINGAN, (data) => {
-      setSiswaBimbinganList(data);
-    }, currentUid));
-
-    unsubs.push(subscribeCollection<BimbinganWali>(COLLECTIONS.BIMBINGAN_WALI, (data) => {
-      setBimbinganList(data);
-    }, currentUid));
-
-    unsubs.push(subscribePengaturan((cfg) => {
-      if (cfg && Object.keys(cfg).length > 0) {
-        setConfig((prev) => ({ ...prev, ...cfg }));
+    // Pre-hydrate cached config for instant profile display while Firestore syncs
+    try {
+      const cachedCfg = localStorage.getItem(`edadmin_pengaturan_isolated_${currentUid}`);
+      if (cachedCfg) {
+        const parsed = JSON.parse(cachedCfg);
+        if (parsed && typeof parsed === "object") {
+          setConfig((prev) => ({ ...prev, ...parsed }));
+        }
       }
-    }, currentUid));
+    } catch {}
 
-    return () => {
-      unsubs.forEach((unsub) => unsub());
+    // Track server-confirmed snapshots to avoid premature/duplicate sample seeding
+    const serverReady = {
+      siswa: false,
+      mapel: false,
+      jadwal: false,
+      pengaturan: false
     };
-  }, [isAuthenticated, currentUid]);
+    const latestCounts = {
+      siswa: 0,
+      mapel: 0,
+      jadwal: 0
+    };
+    let latestServerConfig: Pengaturan | null = null;
+    let pengaturanExistsOnServer = false;
 
-  // Seed initial sample data for new user if user's database is empty
-  useEffect(() => {
-    if (!isAuthenticated || !currentUid) return;
-
-    const seedInitialData = async () => {
-      // Do not re-seed sample data if database was explicitly cleared/wiped by this user
+    const maybeSeedInitialData = async () => {
+      if (cancelled) return;
       if (
-        localStorage.getItem(`edadmin_database_cleared_${currentUid}`) === "true" ||
-        config?.isDatabaseCleared === true
+        !serverReady.siswa ||
+        !serverReady.mapel ||
+        !serverReady.jadwal ||
+        !serverReady.pengaturan
       ) {
         return;
       }
 
-      // Seed Siswa if empty
-      if (siswaList.length === 0 && isConnected) {
-        const sampleSiswa: Siswa[] = [
-          { id: "1001", nisn: "0012345678", nama: "Ahmad Fulan", kelas: "VII A" },
-          { id: "1002", nisn: "0012345679", nama: "Siti Aminah", kelas: "VII A" },
-          { id: "1003", nisn: "0012345680", nama: "Budi Pratama", kelas: "VII B" },
-          { id: "1004", nisn: "0012345681", nama: "Rizky Febrian", kelas: "VII B" }
-        ];
-        await batchSaveDocuments(COLLECTIONS.SISWA, sampleSiswa, currentUid);
+      if (seedCheckedUidsRef.current.has(currentUid)) {
+        return;
+      }
+      seedCheckedUidsRef.current.add(currentUid);
+
+      const clearedLocally =
+        localStorage.getItem(`edadmin_database_cleared_${currentUid}`) === "true";
+      const seededLocally =
+        localStorage.getItem(`edadmin_seeded_${currentUid}`) === "true";
+
+      if (
+        clearedLocally ||
+        seededLocally ||
+        latestServerConfig?.isDatabaseCleared === true ||
+        latestServerConfig?.hasSeededInitialData === true
+      ) {
+        return;
       }
 
-      // Seed Mapel if empty
-      if (mapelList.length === 0 && isConnected) {
-        const sampleMapel: Mapel[] = [
-          { id: "m1", namaMapel: "Informatika", semester: "Ganjil", tahunAjaran: "2026/2027" },
-          { id: "m2", namaMapel: "Matematika", semester: "Ganjil", tahunAjaran: "2026/2027" },
-          { id: "m3", namaMapel: "Bahasa Indonesia", semester: "Ganjil", tahunAjaran: "2026/2027" },
-          { id: "m4", namaMapel: "IPA Terpadu", semester: "Ganjil", tahunAjaran: "2026/2027" }
-        ];
-        await batchSaveDocuments(COLLECTIONS.MAPEL, sampleMapel, currentUid);
+      // If the user already has ANY data on the server, never overwrite or inject sample data
+      const hasExistingAcademicData =
+        latestCounts.siswa > 0 || latestCounts.mapel > 0 || latestCounts.jadwal > 0;
+
+      if (hasExistingAcademicData) {
+        localStorage.setItem(`edadmin_seeded_${currentUid}`, "true");
+        return;
       }
 
-      // Seed Jadwal if empty
-      if (jadwalList.length === 0 && isConnected) {
-        const sampleJadwal: Jadwal[] = [
-          { id: "j1", hari: "Senin", jam: "07:30 - 09:00", kelas: "VII A", mapel: "Informatika" },
-          { id: "j2", hari: "Selasa", jam: "09:15 - 10:45", kelas: "VII B", mapel: "Informatika" }
+      // Brand-new account with completely empty server database: seed initial sample records in parallel
+      const sampleSiswa: Siswa[] = [
+        { id: "1001", nisn: "0012345678", nama: "Ahmad Fulan", kelas: "VII A" },
+        { id: "1002", nisn: "0012345679", nama: "Siti Aminah", kelas: "VII A" },
+        { id: "1003", nisn: "0012345680", nama: "Budi Pratama", kelas: "VII B" },
+        { id: "1004", nisn: "0012345681", nama: "Rizky Febrian", kelas: "VII B" }
+      ];
+
+      const sampleMapel: Mapel[] = [
+        { id: "m1", namaMapel: "Informatika", semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m2", namaMapel: "Matematika", semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m3", namaMapel: "Bahasa Indonesia", semester: "Ganjil", tahunAjaran: "2026/2027" },
+        { id: "m4", namaMapel: "IPA Terpadu", semester: "Ganjil", tahunAjaran: "2026/2027" }
+      ];
+
+      const sampleJadwal: Jadwal[] = [
+        { id: "j1", hari: "Senin", jam: "07:30 - 09:00", kelas: "VII A", mapel: "Informatika" },
+        { id: "j2", hari: "Selasa", jam: "09:15 - 10:45", kelas: "VII B", mapel: "Informatika" }
+      ];
+
+      let defaultName = DEFAULT_CONFIG.Nama_Guru;
+      try {
+        const userRaw = localStorage.getItem("edadmin_user");
+        if (userRaw) {
+          const userObj = JSON.parse(userRaw);
+          if (userObj.name) defaultName = userObj.name;
+        }
+      } catch {}
+
+      try {
+        const tasks: Array<Promise<any>> = [
+          batchSaveDocuments(COLLECTIONS.SISWA, sampleSiswa, currentUid),
+          batchSaveDocuments(COLLECTIONS.MAPEL, sampleMapel, currentUid),
+          batchSaveDocuments(COLLECTIONS.JADWAL, sampleJadwal, currentUid)
         ];
-        await batchSaveDocuments(COLLECTIONS.JADWAL, sampleJadwal, currentUid);
-      }
 
-      // Save initial config personalized to Google account if empty
-      if (!config.Nama_Guru && isConnected) {
-        let defaultName = DEFAULT_CONFIG.Nama_Guru;
-        try {
-          const userRaw = localStorage.getItem("edadmin_user");
-          if (userRaw) {
-            const userObj = JSON.parse(userRaw);
-            if (userObj.name) defaultName = userObj.name;
-          }
-        } catch {}
+        if (!pengaturanExistsOnServer) {
+          tasks.push(
+            savePengaturan(
+              {
+                ...DEFAULT_CONFIG,
+                Nama_Guru: defaultName,
+                hasSeededInitialData: true
+              },
+              currentUid
+            )
+          );
+        } else {
+          tasks.push(
+            savePengaturan(
+              {
+                ...(latestServerConfig || DEFAULT_CONFIG),
+                hasSeededInitialData: true
+              },
+              currentUid
+            )
+          );
+        }
 
-        await savePengaturan({
-          ...DEFAULT_CONFIG,
-          Nama_Guru: defaultName
-        }, currentUid);
+        await Promise.all(tasks);
+        localStorage.setItem(`edadmin_seeded_${currentUid}`, "true");
+      } catch (err) {
+        // Allow retry on next reconnect if initial seeding failed due to transient network/rules
+        seedCheckedUidsRef.current.delete(currentUid);
+        console.warn("Initial sample data seeding deferred:", err);
       }
     };
 
-    seedInitialData();
-  }, [isAuthenticated, currentUid, isConnected, siswaList.length, mapelList.length, jadwalList.length, config.Nama_Guru, config.isDatabaseCleared]);
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      subscribeCollection<Siswa>(
+        COLLECTIONS.SISWA,
+        (data) => {
+          if (cancelled) return;
+          latestCounts.siswa = data.length;
+          setSiswaList(data);
+          setIsConnected(true);
+        },
+        currentUid,
+        (meta) => {
+          if (!meta.fromCache) {
+            serverReady.siswa = true;
+            void maybeSeedInitialData();
+          }
+        }
+      )
+    );
+
+    unsubs.push(
+      subscribeCollection<Mapel>(
+        COLLECTIONS.MAPEL,
+        (data) => {
+          if (cancelled) return;
+          latestCounts.mapel = data.length;
+          setMapelList(data);
+          setIsConnected(true);
+        },
+        currentUid,
+        (meta) => {
+          if (!meta.fromCache) {
+            serverReady.mapel = true;
+            void maybeSeedInitialData();
+          }
+        }
+      )
+    );
+
+    unsubs.push(
+      subscribeCollection<Jadwal>(
+        COLLECTIONS.JADWAL,
+        (data) => {
+          if (cancelled) return;
+          latestCounts.jadwal = data.length;
+          setJadwalList(data);
+        },
+        currentUid,
+        (meta) => {
+          if (!meta.fromCache) {
+            serverReady.jadwal = true;
+            void maybeSeedInitialData();
+          }
+        }
+      )
+    );
+
+    unsubs.push(
+      subscribeCollection<LogAbsensi>(
+        COLLECTIONS.LOG_ABSENSI,
+        (data) => {
+          if (cancelled) return;
+          setAbsensiList(data);
+        },
+        currentUid
+      )
+    );
+
+    unsubs.push(
+      subscribeCollection<DataNilai>(
+        COLLECTIONS.DATA_NILAI,
+        (data) => {
+          if (cancelled) return;
+          setNilaiList(data);
+        },
+        currentUid
+      )
+    );
+
+    unsubs.push(
+      subscribeCollection<JurnalAgenda>(
+        COLLECTIONS.JURNAL_AGENDA,
+        (data) => {
+          if (cancelled) return;
+          setAgendaList(data);
+        },
+        currentUid
+      )
+    );
+
+    unsubs.push(
+      subscribeCollection<SiswaBimbingan>(
+        COLLECTIONS.SISWA_BIMBINGAN,
+        (data) => {
+          if (cancelled) return;
+          setSiswaBimbinganList(data);
+        },
+        currentUid
+      )
+    );
+
+    unsubs.push(
+      subscribeCollection<BimbinganWali>(
+        COLLECTIONS.BIMBINGAN_WALI,
+        (data) => {
+          if (cancelled) return;
+          setBimbinganList(data);
+        },
+        currentUid
+      )
+    );
+
+    unsubs.push(
+      subscribePengaturan(
+        (cfg) => {
+          if (cancelled) return;
+          if (cfg && Object.keys(cfg).length > 0) {
+            latestServerConfig = cfg;
+            setConfig((prev) => ({ ...prev, ...cfg }));
+          }
+        },
+        currentUid,
+        (meta) => {
+          if (!meta.fromCache) {
+            serverReady.pengaturan = true;
+            pengaturanExistsOnServer = Boolean(meta.exists);
+            void maybeSeedInitialData();
+          }
+        }
+      )
+    );
+
+    return () => {
+      cancelled = true;
+      unsubs.forEach((unsub) => unsub());
+    };
+  }, [isAuthReady, isAuthenticated, currentUid, reconnectTick]);
 
   const handleSuccessReset = () => {
     if (currentUid) {
       localStorage.setItem(`edadmin_database_cleared_${currentUid}`, "true");
+      localStorage.setItem(`edadmin_seeded_${currentUid}`, "true");
     }
-    setConfig((prev) => ({ ...prev, isDatabaseCleared: true }));
+    setConfig((prev) => ({ ...prev, isDatabaseCleared: true, hasSeededInitialData: true }));
     setSiswaList([]);
     setMapelList([]);
     setJadwalList([]);
@@ -324,14 +493,41 @@ export default function App() {
     setAgendaList([]);
     setSiswaBimbinganList([]);
     setBimbinganList([]);
+    setConfig(DEFAULT_CONFIG);
+    setCurrentUid("");
     setIsConnected(false);
     setIsAuthenticated(false);
   };
 
+  if (!isAuthReady) {
+    return (
+      <div className={`min-h-screen w-full flex flex-col items-center justify-center bg-gradient-to-br from-emerald-50 via-slate-50 to-amber-50/70 dark:from-[#041815] dark:via-[#07221d] dark:to-[#0c2921] text-slate-800 dark:text-slate-100 font-sans p-6 ${isDarkMode ? "dark" : ""}`}>
+        <div className="flex flex-col items-center space-y-4 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-teal-600 via-teal-700 to-emerald-800 text-amber-300 flex items-center justify-center shadow-lg ring-2 ring-amber-400/70">
+            <GraduationCap className="w-8 h-8 text-amber-300" />
+          </div>
+          <div className="w-7 h-7 border-3 border-teal-600 dark:border-amber-400 border-t-transparent rounded-full animate-spin" />
+          <div className="space-y-1">
+            <p className="text-sm font-extrabold text-slate-800 dark:text-white">
+              Menghubungkan Sesi &amp; Database...
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Aplikasi Guru AI • Sinkronisasi Cloud Firestore
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <LoginView
-        onLoginSuccess={() => setIsAuthenticated(true)}
+        onLoginSuccess={(user) => {
+          setCurrentUid(user.uid);
+          setIsAuthenticated(true);
+          setIsAuthReady(true);
+        }}
         isDarkMode={isDarkMode}
         onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
       />
@@ -358,9 +554,44 @@ export default function App() {
           onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
           isConnected={isConnected}
           syncStatus={isConnected ? syncStatus : "syncing"}
+          hasSyncError={Boolean(firestoreError)}
           config={config}
           onLogout={handleLogout}
         />
+
+        {/* Firestore Sync / Rules Diagnostic Banner (only shown if Firestore rejects access or config mismatches) */}
+        {firestoreError && (
+          <div
+            role="alert"
+            className="bg-red-50 dark:bg-red-950/80 border-b border-red-200 dark:border-red-800 px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-red-800 dark:text-red-200 shrink-0"
+          >
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+              <span className="font-medium leading-relaxed">{firestoreError.message}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  clearFirestoreError();
+                  setReconnectTick((t) => t + 1);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Coba Sinkron Ulang</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => clearFirestoreError()}
+                className="p-1 rounded-lg text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60 cursor-pointer"
+                aria-label="Tutup peringatan"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Sub-Header Navigation Bar for Complete Module Navigation */}
         {AKADEMIK_ITEMS.some(item => item.id === activeTab) && (

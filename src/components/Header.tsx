@@ -1,5 +1,5 @@
 import React from "react";
-import { Menu, CloudCheck, RefreshCw, Moon, Sun, GraduationCap, ShieldCheck, LogOut } from "lucide-react";
+import { Menu, CloudCheck, RefreshCw, AlertTriangle, Moon, Sun, GraduationCap, ShieldCheck, LogOut } from "lucide-react";
 import { Pengaturan } from "../types";
 import type { SyncStatus } from "../lib/firebase";
 
@@ -11,6 +11,7 @@ interface HeaderProps {
   onToggleDarkMode?: () => void;
   isConnected: boolean;
   syncStatus?: SyncStatus;
+  hasSyncError?: boolean;
   config: Pengaturan;
   onLogout?: () => void;
 }
@@ -44,10 +45,11 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleDarkMode,
   isConnected,
   syncStatus,
+  hasSyncError = false,
   config,
   onLogout
 }) => {
-  const isSynced = isConnected && (syncStatus ?? "synced") === "synced";
+  const isSynced = !hasSyncError && isConnected && (syncStatus ?? "synced") === "synced";
   const [currentUser, setCurrentUser] = React.useState<any>(() => {
     try {
       const raw = localStorage.getItem("edadmin_user");
@@ -117,17 +119,26 @@ export const Header: React.FC<HeaderProps> = ({
             role="status"
             aria-live="polite"
             title={
-              isSynced
+              hasSyncError
+                ? "Sinkronisasi Firebase terhambat. Periksa pesan galat di bawah header."
+                : isSynced
                 ? "Data lokal tersinkronisasi dengan Firestore"
                 : "Sedang menyinkronkan perubahan ke Firestore..."
             }
             className={`flex items-center space-x-1 sm:space-x-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold transition-all duration-200 shrink-0 whitespace-nowrap ${
-              isSynced
+              hasSyncError
+                ? "bg-red-50 text-red-800 dark:bg-red-950/70 dark:text-red-300 border border-red-300 dark:border-red-800/80"
+                : isSynced
                 ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80"
                 : "bg-amber-50 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-300 dark:border-amber-700/80"
             }`}
           >
-            {isSynced ? (
+            {hasSyncError ? (
+              <>
+                <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                <span>Sync Error</span>
+              </>
+            ) : isSynced ? (
               <>
                 <CloudCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>Synced</span>

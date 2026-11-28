@@ -1,9 +1,10 @@
 import React, { useState } from "react";
+import type { User } from "firebase/auth";
 import { GraduationCap, ShieldCheck, AlertCircle, Sun, Moon, Sparkles, CheckCircle2, Database, Lock, ArrowRight, UserCheck } from "lucide-react";
 import { signInWithGoogle } from "../lib/firebase";
 
 interface LoginViewProps {
-  onLoginSuccess: () => void;
+  onLoginSuccess: (user: User) => void;
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
 }
@@ -23,7 +24,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     try {
       const user = await signInWithGoogle();
       if (user) {
-        onLoginSuccess();
+        onLoginSuccess(user);
       } else {
         setErrorMsg("Jendela login Google ditutup sebelum selesai. Silakan klik tombol login kembali untuk melanjutkan.");
       }

@@ -99,6 +99,7 @@ export interface Pengaturan {
   username?: string;
   password?: string;
   isDatabaseCleared?: boolean;
+  hasSeededInitialData?: boolean;
 }
 
 export interface ModulFormState {
