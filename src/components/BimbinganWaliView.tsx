@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { HeartHandshake, Plus, Trash2, Pencil, X, Save, CheckCircle2, UserPlus, History, Search, Filter } from "lucide-react";
-import { BimbinganWali, SiswaBimbingan, Siswa, Pengaturan } from "../types";
+import { BimbinganWali, SiswaBimbingan, Siswa, Kelas, Pengaturan } from "../types";
 import { saveDocument, deleteDocument, COLLECTIONS } from "../lib/firebase";
+import { mergeKelasOptions } from "../lib/kelasSync";
 import { 
   notifySimpanSuccess, 
   notifySimpanError, 
@@ -16,6 +17,7 @@ interface BimbinganWaliViewProps {
   bimbinganList: BimbinganWali[];
   siswaBimbinganList: SiswaBimbingan[];
   siswaList: Siswa[];
+  kelasList?: Kelas[];
   config: Pengaturan;
 }
 
@@ -23,6 +25,7 @@ export const BimbinganWaliView: React.FC<BimbinganWaliViewProps> = ({
   bimbinganList,
   siswaBimbinganList,
   siswaList,
+  kelasList = [],
   config
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<"input" | "rekap">("input");
@@ -73,9 +76,7 @@ export const BimbinganWaliView: React.FC<BimbinganWaliViewProps> = ({
   const activeKelas = isManualStudentInput ? manualSiswaKelas : (activeStudentObj ? activeStudentObj.kelas : "");
   const effectiveStudentName = isManualStudentInput ? manualSiswaName : selectedSiswaName;
 
-  const kelasOptions = Array.from(
-    new Set([...siswaBimbinganList.map((s) => s.kelas), ...bimbinganList.map((b) => b.kelas)].filter(Boolean))
-  ).sort();
+  const kelasOptions = mergeKelasOptions(kelasList, siswaList, siswaBimbinganList, bimbinganList);
 
   // Add student to advisory list
   const handleAddSiswaPerwalian = async (e: React.FormEvent) => {
@@ -305,14 +306,30 @@ export const BimbinganWaliView: React.FC<BimbinganWaliViewProps> = ({
                   className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 outline-none"
                   required
                 />
-                <input
-                  type="text"
-                  placeholder="Kelas (misal: VII A)"
-                  value={newSiswaKelas}
-                  onChange={(e) => setNewSiswaKelas(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 outline-none"
-                  required
-                />
+                {kelasOptions.length > 0 ? (
+                  <select
+                    value={newSiswaKelas}
+                    onChange={(e) => setNewSiswaKelas(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-semibold border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 outline-none"
+                    required
+                  >
+                    <option value="">-- Pilih Kelas --</option>
+                    {kelasOptions.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    placeholder="Kelas (misal: VII A)"
+                    value={newSiswaKelas}
+                    onChange={(e) => setNewSiswaKelas(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 outline-none"
+                    required
+                  />
+                )}
                 <button
                   type="submit"
                   className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-lg text-xs font-bold flex items-center justify-center space-x-1 cursor-pointer"

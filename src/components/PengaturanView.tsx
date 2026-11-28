@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Settings, Save, ShieldCheck, School, UserCheck, Trash2, ShieldAlert, Globe, Download, FileJson, Users, Star, Calendar, Database, CheckCircle2, Upload, Image as ImageIcon, X } from "lucide-react";
 import {
   Pengaturan,
+  Kelas,
   Siswa,
   Mapel,
   Jadwal,
@@ -16,6 +17,7 @@ import { notifySimpanSuccess, notifySimpanError, notifyUnduhSuccess, notifyUnduh
 
 interface PengaturanViewProps {
   config: Pengaturan;
+  kelasList?: Kelas[];
   siswaList?: Siswa[];
   mapelList?: Mapel[];
   jadwalList?: Jadwal[];
@@ -29,6 +31,7 @@ interface PengaturanViewProps {
 
 export const PengaturanView: React.FC<PengaturanViewProps> = ({
   config,
+  kelasList = [],
   siswaList = [],
   mapelList = [],
   jadwalList = [],
@@ -162,6 +165,7 @@ export const PengaturanView: React.FC<PengaturanViewProps> = ({
           namaGuru: config?.Nama_Guru || "-",
           namaSekolah: config?.Nama_Sekolah || "-",
           ringkasan: {
+            kelas: kelasList.length,
             siswa: siswaList.length,
             nilai: nilaiList.length,
             agenda: agendaList.length,
@@ -173,6 +177,7 @@ export const PengaturanView: React.FC<PengaturanViewProps> = ({
           },
         },
         data: {
+          kelas: kelasList,
           siswa: siswaList,
           nilai: nilaiList,
           agenda: agendaList,

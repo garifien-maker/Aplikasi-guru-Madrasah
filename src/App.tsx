@@ -26,6 +26,7 @@ import {
 import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { DashboardView } from "./components/DashboardView";
+import { KelolaKelasView } from "./components/KelolaKelasView";
 import { KelolaSiswaView } from "./components/KelolaSiswaView";
 import { CetakKartuQRView } from "./components/CetakKartuQRView";
 import { KelolaMapelView } from "./components/KelolaMapelView";
@@ -64,6 +65,7 @@ import {
 } from "./lib/firebase";
 
 import { 
+  Kelas,
   Siswa, 
   Mapel, 
   Jadwal, 
@@ -161,6 +163,7 @@ export default function App() {
   }, [isDarkMode]);
 
   // Firestore Data Collections
+  const [kelasList, setKelasList] = useState<Kelas[]>([]);
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
   const [mapelList, setMapelList] = useState<Mapel[]>([]);
   const [jadwalList, setJadwalList] = useState<Jadwal[]>([]);
@@ -208,12 +211,14 @@ export default function App() {
 
     // Track server-confirmed snapshots to avoid premature/duplicate sample seeding
     const serverReady = {
+      kelas: false,
       siswa: false,
       mapel: false,
       jadwal: false,
       pengaturan: false
     };
     const latestCounts = {
+      kelas: 0,
       siswa: 0,
       mapel: 0,
       jadwal: 0
@@ -224,6 +229,7 @@ export default function App() {
     const maybeSeedInitialData = async () => {
       if (cancelled) return;
       if (
+        !serverReady.kelas ||
         !serverReady.siswa ||
         !serverReady.mapel ||
         !serverReady.jadwal ||
@@ -253,14 +259,31 @@ export default function App() {
 
       // If the user already has ANY data on the server, never overwrite or inject sample data
       const hasExistingAcademicData =
-        latestCounts.siswa > 0 || latestCounts.mapel > 0 || latestCounts.jadwal > 0;
+        latestCounts.kelas > 0 ||
+        latestCounts.siswa > 0 ||
+        latestCounts.mapel > 0 ||
+        latestCounts.jadwal > 0;
 
       if (hasExistingAcademicData) {
         localStorage.setItem(`edadmin_seeded_${currentUid}`, "true");
         return;
       }
 
+      let defaultName = DEFAULT_CONFIG.Nama_Guru;
+      try {
+        const userRaw = localStorage.getItem("edadmin_user");
+        if (userRaw) {
+          const userObj = JSON.parse(userRaw);
+          if (userObj.name) defaultName = userObj.name;
+        }
+      } catch {}
+
       // Brand-new account with completely empty server database: seed initial sample records in parallel
+      const sampleKelas: Kelas[] = [
+        { id: "k1", namaKelas: "VII A", tingkat: "Kelas VII", waliKelas: defaultName, tahunAjaran: "2026/2027" },
+        { id: "k2", namaKelas: "VII B", tingkat: "Kelas VII", waliKelas: defaultName, tahunAjaran: "2026/2027" }
+      ];
+
       const sampleSiswa: Siswa[] = [
         { id: "1001", nisn: "0012345678", nama: "Ahmad Fulan", kelas: "VII A" },
         { id: "1002", nisn: "0012345679", nama: "Siti Aminah", kelas: "VII A" },
@@ -280,17 +303,9 @@ export default function App() {
         { id: "j2", hari: "Selasa", jam: "09:15 - 10:45", kelas: "VII B", mapel: "Informatika" }
       ];
 
-      let defaultName = DEFAULT_CONFIG.Nama_Guru;
-      try {
-        const userRaw = localStorage.getItem("edadmin_user");
-        if (userRaw) {
-          const userObj = JSON.parse(userRaw);
-          if (userObj.name) defaultName = userObj.name;
-        }
-      } catch {}
-
       try {
         const tasks: Array<Promise<any>> = [
+          batchSaveDocuments(COLLECTIONS.KELAS, sampleKelas, currentUid),
           batchSaveDocuments(COLLECTIONS.SISWA, sampleSiswa, currentUid),
           batchSaveDocuments(COLLECTIONS.MAPEL, sampleMapel, currentUid),
           batchSaveDocuments(COLLECTIONS.JADWAL, sampleJadwal, currentUid)
@@ -329,6 +344,25 @@ export default function App() {
     };
 
     const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      subscribeCollection<Kelas>(
+        COLLECTIONS.KELAS,
+        (data) => {
+          if (cancelled) return;
+          latestCounts.kelas = data.length;
+          setKelasList(data);
+          setIsConnected(true);
+        },
+        currentUid,
+        (meta) => {
+          if (!meta.fromCache) {
+            serverReady.kelas = true;
+            void maybeSeedInitialData();
+          }
+        }
+      )
+    );
 
     unsubs.push(
       subscribeCollection<Siswa>(
@@ -473,6 +507,7 @@ export default function App() {
       localStorage.setItem(`edadmin_seeded_${currentUid}`, "true");
     }
     setConfig((prev) => ({ ...prev, isDatabaseCleared: true, hasSeededInitialData: true }));
+    setKelasList([]);
     setSiswaList([]);
     setMapelList([]);
     setJadwalList([]);
@@ -485,6 +520,7 @@ export default function App() {
 
   const handleLogout = async () => {
     await logOut();
+    setKelasList([]);
     setSiswaList([]);
     setMapelList([]);
     setJadwalList([]);
@@ -698,13 +734,28 @@ export default function App() {
               absensiList={absensiList}
               nilaiList={nilaiList}
               jadwalList={jadwalList}
+              kelasList={kelasList}
               onNavigate={(tab) => setActiveTab(tab)}
             />
           )}
 
-          {activeTab === "siswa" && <KelolaSiswaView siswaList={siswaList} />}
+          {activeTab === "kelas" && (
+            <KelolaKelasView
+              kelasList={kelasList}
+              siswaList={siswaList}
+              jadwalList={jadwalList}
+              absensiList={absensiList}
+              nilaiList={nilaiList}
+              agendaList={agendaList}
+              siswaBimbinganList={siswaBimbinganList}
+              bimbinganList={bimbinganList}
+              config={config}
+            />
+          )}
 
-          {activeTab === "kartu" && <CetakKartuQRView siswaList={siswaList} config={config} />}
+          {activeTab === "siswa" && <KelolaSiswaView siswaList={siswaList} kelasList={kelasList} />}
+
+          {activeTab === "kartu" && <CetakKartuQRView siswaList={siswaList} kelasList={kelasList} config={config} />}
 
           {activeTab === "mapel" && <KelolaMapelView mapelList={mapelList} />}
 
@@ -713,6 +764,7 @@ export default function App() {
               jadwalList={jadwalList}
               mapelList={mapelList}
               siswaList={siswaList}
+              kelasList={kelasList}
             />
           )}
 
@@ -721,6 +773,7 @@ export default function App() {
               siswaList={siswaList}
               mapelList={mapelList}
               absensiList={absensiList}
+              kelasList={kelasList}
               config={config}
             />
           )}
@@ -730,6 +783,7 @@ export default function App() {
               siswaList={siswaList}
               mapelList={mapelList}
               nilaiList={nilaiList}
+              kelasList={kelasList}
               config={config}
             />
           )}
@@ -739,6 +793,7 @@ export default function App() {
               agendaList={agendaList}
               mapelList={mapelList}
               siswaList={siswaList}
+              kelasList={kelasList}
               config={config}
             />
           )}
@@ -748,6 +803,7 @@ export default function App() {
               bimbinganList={bimbinganList}
               siswaBimbinganList={siswaBimbinganList}
               siswaList={siswaList}
+              kelasList={kelasList}
               config={config}
             />
           )}
@@ -778,6 +834,7 @@ export default function App() {
               nilaiList={nilaiList}
               agendaList={agendaList}
               bimbinganList={bimbinganList}
+              kelasList={kelasList}
               config={config}
             />
           )}
@@ -785,6 +842,7 @@ export default function App() {
           {activeTab === "pengaturan" && (
             <PengaturanView
               config={config}
+              kelasList={kelasList}
               siswaList={siswaList}
               mapelList={mapelList}
               jadwalList={jadwalList}

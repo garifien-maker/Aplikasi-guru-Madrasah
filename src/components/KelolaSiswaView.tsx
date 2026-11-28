@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { Users, Upload, Download, Plus, Search, Trash2, Pencil, X, Save, FileSpreadsheet, CheckCircle2 } from "lucide-react";
 import * as XLSX from "xlsx";
-import { Siswa } from "../types";
+import { Siswa, Kelas } from "../types";
 import { saveDocument, deleteDocument, batchSaveDocuments, COLLECTIONS } from "../lib/firebase";
+import { mergeKelasOptions } from "../lib/kelasSync";
 import { 
   notifySimpanSuccess, 
   notifySimpanError, 
@@ -17,9 +18,10 @@ import {
 
 interface KelolaSiswaViewProps {
   siswaList: Siswa[];
+  kelasList?: Kelas[];
 }
 
-export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList }) => {
+export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList, kelasList = [] }) => {
   const [nisn, setNisn] = useState("");
   const [nama, setNama] = useState("");
   const [kelas, setKelas] = useState("");
@@ -33,7 +35,31 @@ export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList }) =
   const [editNama, setEditNama] = useState("");
   const [editKelas, setEditKelas] = useState("");
 
-  const kelasOptions = Array.from(new Set(siswaList.map((s) => s.kelas).filter(Boolean))).sort();
+  const kelasOptions = mergeKelasOptions(kelasList, siswaList);
+
+  const ensureKelasRegistered = async (kelasNames: string[]) => {
+    const existingLower = new Set(
+      kelasList.map((k) => (k.namaKelas || "").trim().toLowerCase())
+    );
+    const toCreate: Kelas[] = [];
+    const seen = new Set<string>();
+    const now = Date.now();
+    kelasNames.forEach((rawName, idx) => {
+      const trimmed = rawName.trim();
+      const lower = trimmed.toLowerCase();
+      if (trimmed && !existingLower.has(lower) && !seen.has(lower)) {
+        seen.add(lower);
+        toCreate.push({
+          id: `k_${now}_${idx}`,
+          namaKelas: trimmed,
+          tahunAjaran: "2026/2027"
+        });
+      }
+    });
+    if (toCreate.length > 0) {
+      await batchSaveDocuments(COLLECTIONS.KELAS, toCreate);
+    }
+  };
 
   // Start Editing Siswa
   const handleStartEdit = (siswa: Siswa) => {
@@ -69,6 +95,7 @@ export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList }) =
 
     try {
       await saveDocument(COLLECTIONS.SISWA, editingSiswa.id, updatedSiswa);
+      await ensureKelasRegistered([updatedSiswa.kelas]);
       setEditingSiswa(null);
       notifyEditSuccess(`Data siswa ${updatedSiswa.nama} berhasil diperbarui!`);
     } catch (err: any) {
@@ -100,6 +127,7 @@ export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList }) =
 
     try {
       await saveDocument(COLLECTIONS.SISWA, id, newSiswa);
+      await ensureKelasRegistered([newSiswa.kelas]);
       setNisn("");
       setNama("");
       setKelas("");
@@ -174,6 +202,7 @@ export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList }) =
 
         if (newItems.length > 0) {
           await batchSaveDocuments(COLLECTIONS.SISWA, newItems);
+          await ensureKelasRegistered(newItems.map((item) => item.kelas));
           notifySimpanSuccess(`Berhasil mengimpor ${newItems.length} siswa baru!`);
         } else {
           notifySimpanError("Tidak ada siswa baru yang dapat diimpor (mungkin duplikat atau kolom tidak sesuai).");
@@ -267,14 +296,30 @@ export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList }) =
           <div>
             <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Kelas *</label>
             <div className="flex space-x-2">
-              <input
-                type="text"
-                placeholder="Contoh: VII A"
-                value={kelas}
-                onChange={(e) => setKelas(e.target.value)}
-                className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 outline-none"
-                required
-              />
+              {kelasOptions.length > 0 ? (
+                <select
+                  value={kelas}
+                  onChange={(e) => setKelas(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-semibold border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 outline-none"
+                  required
+                >
+                  <option value="">-- Pilih Kelas --</option>
+                  {kelasOptions.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="Contoh: VII A"
+                  value={kelas}
+                  onChange={(e) => setKelas(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border rounded-lg bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 outline-none"
+                  required
+                />
+              )}
               <button
                 type="submit"
                 className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-xs font-bold shrink-0 flex items-center space-x-1 cursor-pointer"
@@ -420,13 +465,32 @@ export const KelolaSiswaView: React.FC<KelolaSiswaViewProps> = ({ siswaList }) =
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Kelas *</label>
-                <input
-                  type="text"
-                  value={editKelas}
-                  onChange={(e) => setEditKelas(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-                  required
-                />
+                {kelasOptions.length > 0 ? (
+                  <select
+                    value={editKelas}
+                    onChange={(e) => setEditKelas(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-semibold border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                    required
+                  >
+                    <option value="">-- Pilih Kelas --</option>
+                    {kelasOptions.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                    {editKelas && !kelasOptions.includes(editKelas) && (
+                      <option value={editKelas}>{editKelas}</option>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={editKelas}
+                    onChange={(e) => setEditKelas(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                    required
+                  />
+                )}
               </div>
 
               <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-200 dark:border-slate-700">

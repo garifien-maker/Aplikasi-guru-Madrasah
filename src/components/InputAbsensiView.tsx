@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import { ClipboardCheck, Camera, CheckCircle2, Save, UserCheck, AlertCircle, History, BarChart3, Pencil, Trash2, Search, Filter, X, Check } from "lucide-react";
 import jsQR from "jsqr";
-import { Siswa, Mapel, LogAbsensi, Pengaturan } from "../types";
+import { Siswa, Mapel, LogAbsensi, Kelas, Pengaturan } from "../types";
 import { saveDocument, deleteDocument, batchSaveDocuments, COLLECTIONS } from "../lib/firebase";
+import { mergeKelasOptions } from "../lib/kelasSync";
 import { 
   notifySimpanSuccess, 
   notifySimpanError, 
@@ -17,6 +18,7 @@ interface InputAbsensiViewProps {
   siswaList: Siswa[];
   mapelList: Mapel[];
   absensiList: LogAbsensi[];
+  kelasList?: Kelas[];
   config: Pengaturan;
 }
 
@@ -24,6 +26,7 @@ export const InputAbsensiView: React.FC<InputAbsensiViewProps> = ({
   siswaList,
   mapelList,
   absensiList,
+  kelasList = [],
   config
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<"input" | "rekap">("input");
@@ -55,7 +58,7 @@ export const InputAbsensiView: React.FC<InputAbsensiViewProps> = ({
   const isScanningRef = useRef<boolean>(false);
   const activeStreamRef = useRef<MediaStream | null>(null);
 
-  const kelasOptions = Array.from(new Set(siswaList.map((s) => s.kelas).filter(Boolean))).sort();
+  const kelasOptions = mergeKelasOptions(kelasList, siswaList, absensiList);
   const studentsInClass = siswaList.filter((s) => s.kelas === selectedKelas);
 
   // Load existing records for selected Date + Class + Mapel

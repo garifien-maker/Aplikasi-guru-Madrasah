@@ -33,7 +33,8 @@ import {
   ReferenceLine,
   Cell
 } from "recharts";
-import { Siswa, Mapel, LogAbsensi, DataNilai, Jadwal } from "../types";
+import { Siswa, Mapel, LogAbsensi, DataNilai, Jadwal, Kelas } from "../types";
+import { mergeKelasOptions } from "../lib/kelasSync";
 
 interface DashboardViewProps {
   siswaList: Siswa[];
@@ -41,6 +42,7 @@ interface DashboardViewProps {
   absensiList: LogAbsensi[];
   nilaiList: DataNilai[];
   jadwalList: Jadwal[];
+  kelasList?: Kelas[];
   onNavigate: (tab: string) => void;
 }
 
@@ -50,12 +52,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   absensiList,
   nilaiList,
   jadwalList,
+  kelasList = [],
   onNavigate
 }) => {
   // Stat calculations
   const totalSiswa = siswaList.length;
-  const kelasSet = new Set(siswaList.map((s) => s.kelas).filter(Boolean));
-  const totalKelas = kelasSet.size;
+  const totalKelas = mergeKelasOptions(kelasList, siswaList).length;
   const totalMapel = mapelList.length;
 
   // Today's attendance percentage
@@ -88,12 +90,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [selectedGradeKelas, setSelectedGradeKelas] = useState<string>("all");
 
   // Available classes for grade chart filtering
-  const availableGradeClasses = useMemo(() => {
-    const set = new Set<string>();
-    siswaList.forEach((s) => s.kelas && set.add(s.kelas));
-    nilaiList.forEach((n) => n.kelas && set.add(n.kelas));
-    return Array.from(set).sort();
-  }, [siswaList, nilaiList]);
+  const availableGradeClasses = useMemo(
+    () => mergeKelasOptions(kelasList, siswaList, nilaiList),
+    [kelasList, siswaList, nilaiList]
+  );
 
   // Calculate Average Grade per Mapel (supports class filter & captures subjects from mapelList + nilaiList)
   const subjectAverages = useMemo(() => {
@@ -156,6 +156,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Full Menu Cards List matching all sidebar destinations
   const menuCards = [
+    {
+      id: "kelas",
+      title: "Kelola Master Kelas",
+      desc: "Atur daftar kelas/rombel, wali kelas & sinkronisasi otomatis ke seluruh modul.",
+      icon: School,
+      badge: "Master Kelas",
+      color: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
+    },
     {
       id: "siswa",
       title: "Kelola Master Siswa",

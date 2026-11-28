@@ -3,21 +3,23 @@ import { IdCard, Printer, Eye, Download, ShieldCheck } from "lucide-react";
 import QRCode from "qrcode";
 import JsBarcode from "jsbarcode";
 import { jsPDF } from "jspdf";
-import { Siswa, Pengaturan } from "../types";
+import { Siswa, Kelas, Pengaturan } from "../types";
+import { mergeKelasOptions } from "../lib/kelasSync";
 import { notifyCetakSuccess, notifyCetakError } from "../lib/swal";
 
 interface CetakKartuQRViewProps {
   siswaList: Siswa[];
+  kelasList?: Kelas[];
   config: Pengaturan;
 }
 
-export const CetakKartuQRView: React.FC<CetakKartuQRViewProps> = ({ siswaList, config }) => {
+export const CetakKartuQRView: React.FC<CetakKartuQRViewProps> = ({ siswaList, kelasList = [], config }) => {
   const [selectedKelas, setSelectedKelas] = useState("");
   const [previewSiswa, setPreviewSiswa] = useState<Siswa | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const barcodeRef = useRef<SVGSVGElement | null>(null);
 
-  const kelasOptions = Array.from(new Set(siswaList.map((s) => s.kelas).filter(Boolean))).sort();
+  const kelasOptions = mergeKelasOptions(kelasList, siswaList);
 
   // Filter students for selected class
   const studentsInClass = siswaList.filter((s) => s.kelas === selectedKelas);

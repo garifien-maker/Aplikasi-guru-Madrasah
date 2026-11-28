@@ -18,6 +18,7 @@ interface HeaderProps {
 
 const TAB_TITLES: Record<string, string> = {
   dashboard: "Dashboard",
+  kelas: "Kelola Master Data Kelas",
   siswa: "Kelola Master Data Siswa",
   kartu: "Cetak Kartu Pelajar QR Code",
   mapel: "Kelola Mata Pelajaran",
@@ -27,10 +28,13 @@ const TAB_TITLES: Record<string, string> = {
   agenda: "Jurnal Agenda Mengajar",
   bimbingan: "Catatan Bimbingan Guru Wali",
   downloadperangkat: "Download Perangkat Ajar (Deep Learning)",
+  perangkat_kbc: "Perangkat Ajar KBC",
   perangkat_ai: "Generator Perangkat Ajar AI (Analisis CP, TP, ATP, Prota, Prosem, KKTP)",
   modulai: "Generator Modul Ajar AI (Deep Learning)",
+  kokurikuler_ai: "Generator Modul Kokurikuler AI",
   asistenai: "Asisten AI Pendamping Guru",
   lkpdai: "Generator LKPD AI (Lembar Kerja Peserta Didik)",
+  soalai: "Generator Soal AI",
   ailainnya: "Generator AI Lainnya",
   laporan: "Pusat Cetak Laporan PDF",
   pengaturan: "Pengaturan & Profil Sekolah",

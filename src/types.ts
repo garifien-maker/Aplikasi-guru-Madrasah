@@ -6,6 +6,16 @@ export interface Siswa {
   updatedAt?: number;
 }
 
+export interface Kelas {
+  id: string;
+  namaKelas: string;
+  tingkat?: string;
+  waliKelas?: string;
+  tahunAjaran?: string;
+  keterangan?: string;
+  updatedAt?: number;
+}
+
 export interface Mapel {
   id: string;
   namaMapel: string;

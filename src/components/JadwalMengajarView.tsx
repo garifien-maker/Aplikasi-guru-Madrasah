@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Clock, Plus, Trash2, Pencil, X, Save, CheckCircle2, History, Search, Filter } from "lucide-react";
-import { Jadwal, Mapel, Siswa } from "../types";
+import { Jadwal, Mapel, Siswa, Kelas } from "../types";
 import { saveDocument, deleteDocument, COLLECTIONS } from "../lib/firebase";
+import { mergeKelasOptions } from "../lib/kelasSync";
 import { 
   notifySimpanSuccess, 
   notifySimpanError, 
@@ -16,12 +17,14 @@ interface JadwalMengajarViewProps {
   jadwalList: Jadwal[];
   mapelList: Mapel[];
   siswaList: Siswa[];
+  kelasList?: Kelas[];
 }
 
 export const JadwalMengajarView: React.FC<JadwalMengajarViewProps> = ({
   jadwalList,
   mapelList,
-  siswaList
+  siswaList,
+  kelasList = []
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<"input" | "rekap">("input");
   const [hari, setHari] = useState("Senin");
@@ -43,7 +46,7 @@ export const JadwalMengajarView: React.FC<JadwalMengajarViewProps> = ({
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [editRowData, setEditRowData] = useState<Jadwal | null>(null);
 
-  const kelasOptions = Array.from(new Set(siswaList.map((s) => s.kelas).filter(Boolean))).sort();
+  const kelasOptions = mergeKelasOptions(kelasList, siswaList, jadwalList);
 
   const handleStartEditModal = (j: Jadwal) => {
     setEditingJadwal(j);

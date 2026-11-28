@@ -21,7 +21,8 @@ import {
   Download,
   Globe,
   FileQuestion,
-  Compass
+  Compass,
+  School
 } from "lucide-react";
 
 interface SidebarProps {
@@ -42,6 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       group: "MENU UTAMA",
       items: [
         { id: "dashboard", label: "Dashboard", icon: PieChart },
+        { id: "kelas", label: "Kelola Kelas", icon: School },
         { id: "siswa", label: "Kelola Siswa", icon: Users },
         { id: "kartu", label: "Cetak Kartu QR", icon: IdCard },
         { id: "mapel", label: "Kelola Mapel", icon: BookOpen },

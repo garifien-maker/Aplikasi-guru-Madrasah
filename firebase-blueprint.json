@@ -11,6 +11,19 @@
       },
       "required": ["NISN", "nama", "kelas"]
     },
+    "kelas": {
+      "title": "Master Kelas",
+      "description": "Daftar Kelas / Rombongan Belajar yang tersinkron ke seluruh modul",
+      "type": "object",
+      "properties": {
+        "namaKelas": { "type": "string" },
+        "tingkat": { "type": "string" },
+        "waliKelas": { "type": "string" },
+        "tahunAjaran": { "type": "string" },
+        "keterangan": { "type": "string" }
+      },
+      "required": ["namaKelas"]
+    },
     "mapel": {
       "title": "Mata Pelajaran",
       "description": "Master Mata Pelajaran",

@@ -2,7 +2,8 @@ import React, { useState, useRef } from "react";
 import { Printer, FileText, Download, Calendar, Layers, Loader2, Building2, CheckCircle2 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import { Siswa, Mapel, LogAbsensi, DataNilai, JurnalAgenda, BimbinganWali, Pengaturan } from "../types";
+import { Siswa, Mapel, LogAbsensi, DataNilai, JurnalAgenda, BimbinganWali, Kelas, Pengaturan } from "../types";
+import { mergeKelasOptions } from "../lib/kelasSync";
 import { notifyCetakSuccess, notifyCetakError } from "../lib/swal";
 
 interface PusatLaporanViewProps {
@@ -12,6 +13,7 @@ interface PusatLaporanViewProps {
   nilaiList: DataNilai[];
   agendaList: JurnalAgenda[];
   bimbinganList: BimbinganWali[];
+  kelasList?: Kelas[];
   config: Pengaturan;
 }
 
@@ -27,6 +29,7 @@ export const PusatLaporanView: React.FC<PusatLaporanViewProps> = ({
   nilaiList,
   agendaList,
   bimbinganList,
+  kelasList = [],
   config
 }) => {
   // Global Semester Filter State
@@ -56,7 +59,7 @@ export const PusatLaporanView: React.FC<PusatLaporanViewProps> = ({
   // Cache loaded logo data URLs to keep repeated exports fast
   const logoCacheRef = useRef<Record<string, string | null>>({});
 
-  const kelasOptions = Array.from(new Set(siswaList.map((s) => s.kelas).filter(Boolean))).sort();
+  const kelasOptions = mergeKelasOptions(kelasList, siswaList, absensiList, nilaiList);
 
   const getPredikat = (avg: number, count: number): string => {
     if (count === 0) return "-";

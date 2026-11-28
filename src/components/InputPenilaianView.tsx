@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Star, Save, CheckCircle2, History, Pencil, Trash2, Search, Filter, X, Check } from "lucide-react";
-import { Siswa, Mapel, DataNilai, Pengaturan } from "../types";
+import { Siswa, Mapel, DataNilai, Kelas, Pengaturan } from "../types";
 import { saveDocument, deleteDocument, batchSaveDocuments, COLLECTIONS } from "../lib/firebase";
+import { mergeKelasOptions } from "../lib/kelasSync";
 import { 
   notifySimpanSuccess, 
   notifySimpanError, 
@@ -16,6 +17,7 @@ interface InputPenilaianViewProps {
   siswaList: Siswa[];
   mapelList: Mapel[];
   nilaiList: DataNilai[];
+  kelasList?: Kelas[];
   config: Pengaturan;
 }
 
@@ -23,6 +25,7 @@ export const InputPenilaianView: React.FC<InputPenilaianViewProps> = ({
   siswaList,
   mapelList,
   nilaiList,
+  kelasList = [],
   config
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<"input" | "rekap">("input");
@@ -41,7 +44,7 @@ export const InputPenilaianView: React.FC<InputPenilaianViewProps> = ({
   const [editingNilaiId, setEditingNilaiId] = useState<string | null>(null);
   const [editNilaiData, setEditNilaiData] = useState<DataNilai | null>(null);
 
-  const kelasOptions = Array.from(new Set(siswaList.map((s) => s.kelas).filter(Boolean))).sort();
+  const kelasOptions = mergeKelasOptions(kelasList, siswaList, nilaiList);
   const studentsInClass = siswaList.filter((s) => s.kelas === selectedKelas);
 
   // Load existing grade records

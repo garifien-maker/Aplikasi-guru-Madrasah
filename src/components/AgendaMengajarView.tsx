@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Calendar, Plus, Trash2, Pencil, X, Save, CheckCircle2, History, Search, Filter } from "lucide-react";
-import { JurnalAgenda, Mapel, Siswa, Pengaturan } from "../types";
+import { JurnalAgenda, Mapel, Siswa, Kelas, Pengaturan } from "../types";
 import { saveDocument, deleteDocument, COLLECTIONS } from "../lib/firebase";
+import { mergeKelasOptions } from "../lib/kelasSync";
 import { 
   notifySimpanSuccess, 
   notifySimpanError, 
@@ -16,6 +17,7 @@ interface AgendaMengajarViewProps {
   agendaList: JurnalAgenda[];
   mapelList: Mapel[];
   siswaList: Siswa[];
+  kelasList?: Kelas[];
   config: Pengaturan;
 }
 
@@ -23,6 +25,7 @@ export const AgendaMengajarView: React.FC<AgendaMengajarViewProps> = ({
   agendaList,
   mapelList,
   siswaList,
+  kelasList = [],
   config
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<"input" | "rekap">("input");
@@ -55,7 +58,7 @@ export const AgendaMengajarView: React.FC<AgendaMengajarViewProps> = ({
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [editRowData, setEditRowData] = useState<JurnalAgenda | null>(null);
 
-  const kelasOptions = Array.from(new Set(siswaList.map((s) => s.kelas).filter(Boolean))).sort();
+  const kelasOptions = mergeKelasOptions(kelasList, siswaList, agendaList);
 
   const handleStartEditModal = (a: JurnalAgenda) => {
     setEditingAgenda(a);

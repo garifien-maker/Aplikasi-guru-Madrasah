@@ -485,6 +485,7 @@ testConnection();
 
 // Collections references
 export const COLLECTIONS = {
+  KELAS: "kelas",
   SISWA: "data_siswa",
   MAPEL: "mapel",
   JADWAL: "jadwal",
@@ -985,6 +986,7 @@ export async function clearAllDatabaseCollections(uid?: string) {
   beginWriteOperation();
   try {
     const collectionsToClear = [
+      COLLECTIONS.KELAS,
       COLLECTIONS.SISWA,
       COLLECTIONS.MAPEL,
       COLLECTIONS.JADWAL,
